@@ -163,16 +163,33 @@ export const DEKI_VOICES = {
   mark: {
     id: 'mark' as const,
     label: 'Mark',
+    gender: 'male' as const,
     geminiVoice: 'Charon' as const,
-    welcomeSrc: '/audio/mark-bosna.mp3',
   },
   ivana: {
     id: 'ivana' as const,
     label: 'Ivana',
+    gender: 'female' as const,
     geminiVoice: 'Aoede' as const,
-    welcomeSrc: '/audio/ivana.mp3',
   },
 };
+
+export const WELCOME_GREETING: Record<LangCode, string> = {
+  DE: 'Willkommen bei MITROX GO!',
+  BHS: 'Dobrodošli u MITROX GO!',
+  IT: 'Benvenuti in MITROX GO!',
+  GR: 'Καλώς ήρθατε στο MITROX GO!',
+  TR: 'MITROX GO’ya hoş geldiniz!',
+  RU: 'Добро пожаловать в MITROX GO!',
+  PL: 'Witamy w MITROX GO!',
+  RO: 'Bun venit la MITROX GO!',
+  AR: 'مرحباً بكم في MITROX GO!',
+  EN: 'Welcome to MITROX GO!',
+};
+
+export function getWelcomeGreeting(langCode: LangCode): string {
+  return WELCOME_GREETING[langCode] ?? WELCOME_GREETING.EN;
+}
 
 const VOICE_STORAGE_KEY = 'mx_deki_voice_v1';
 const voiceListeners = new Set<(voice: DekiVoiceId) => void>();
@@ -201,7 +218,7 @@ export function setSelectedVoice(voice: DekiVoiceId): void {
     try {
       window.localStorage.setItem(VOICE_STORAGE_KEY, next);
     } catch {
-      // Ignore storage quota errors
+      // Ignore storage write errors
     }
   }
   voiceListeners.forEach((fn) => fn(next));
@@ -214,30 +231,90 @@ export function subscribeVoiceChange(listener: (voice: DekiVoiceId) => void): ()
   };
 }
 
-// Shared single-channel HTMLAudio playback & LRU cache for Gemini TTS WAV blobs
-const CLIENT_TTS_CACHE_MAX = 40;
-const ttsBlobCache = new Map<string, string>();
+export type SpeechEndReason = 'ended' | 'stopped' | 'error';
+
+// Exclusively Gemini AI audio playback via /api/tts (Charon for Mark, Aoede for Ivana).
+// Never uses any built-in browser/OS robotic voice synthesizer.
+const MAX_AUDIO_CACHE = 48;
+const MAX_SEGMENT_CHARS = 850;
+const clientAudioCache = new Map<string, Blob>();
+const inFlightTts = new Map<string, Promise<Blob>>();
 
 let playbackSeq = 0;
-let activeAudio: HTMLAudioElement | null = null;
 let activeAbort: AbortController | null = null;
+let activeAudio: HTMLAudioElement | null = null;
+let activeObjectUrl: string | null = null;
 let activeCancel: (() => void) | null = null;
 
-function rememberBlobUrl(key: string, url: string): void {
-  if (ttsBlobCache.has(key)) {
-    ttsBlobCache.delete(key);
-  } else if (ttsBlobCache.size >= CLIENT_TTS_CACHE_MAX) {
-    const oldest = ttsBlobCache.entries().next().value as [string, string] | undefined;
-    if (oldest) {
-      ttsBlobCache.delete(oldest[0]);
-      try {
-        URL.revokeObjectURL(oldest[1]);
-      } catch {
-        // Ignore revoke errors
+function sanitizeForSpeech(raw: string): string {
+  return raw
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[*_`~#<>]/g, ' ')
+    .replace(/\[\d+\]/g, '')
+    .replace(/\p{Extended_Pictographic}/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitIntoTtsSegments(raw: string, maxLen = MAX_SEGMENT_CHARS): string[] {
+  const clean = sanitizeForSpeech(raw);
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  const sentences = clean.match(/[^.!?…؟]+[.!?…؟]*\s*/g) ?? [clean];
+  const segments: string[] = [];
+  let buffer = '';
+
+  for (const part of sentences) {
+    const piece = part.trim();
+    if (!piece) continue;
+    if (!buffer) {
+      if (piece.length <= maxLen) {
+        buffer = piece;
+      } else {
+        let rem = piece;
+        while (rem.length > maxLen) {
+          const slice = rem.slice(0, maxLen);
+          const cut = slice.lastIndexOf(' ');
+          const idx = cut > maxLen * 0.5 ? cut : maxLen;
+          segments.push(rem.slice(0, idx).trim());
+          rem = rem.slice(idx).trim();
+        }
+        buffer = rem;
       }
+      continue;
+    }
+    if (buffer.length + 1 + piece.length <= maxLen) {
+      buffer = `${buffer} ${piece}`;
+    } else {
+      segments.push(buffer);
+      buffer = piece;
     }
   }
-  ttsBlobCache.set(key, url);
+  if (buffer) segments.push(buffer);
+
+  return segments.filter((s) => /[\p{L}\p{N}]/u.test(s));
+}
+
+function cleanupActiveAudio(): void {
+  if (activeAudio) {
+    activeAudio.onplay = null;
+    activeAudio.onended = null;
+    activeAudio.onerror = null;
+    try {
+      activeAudio.pause();
+      activeAudio.currentTime = 0;
+    } catch {
+      // Ignore pause errors on detached elements
+    }
+    activeAudio.removeAttribute('src');
+    activeAudio.load();
+    activeAudio = null;
+  }
+  if (activeObjectUrl) {
+    URL.revokeObjectURL(activeObjectUrl);
+    activeObjectUrl = null;
+  }
 }
 
 export function stopSpeech(): void {
@@ -246,17 +323,7 @@ export function stopSpeech(): void {
     activeAbort.abort();
     activeAbort = null;
   }
-  if (activeAudio) {
-    try {
-      activeAudio.pause();
-      activeAudio.onended = null;
-      activeAudio.onerror = null;
-      activeAudio.src = '';
-    } catch {
-      // Ignore audio teardown errors
-    }
-    activeAudio = null;
-  }
+  cleanupActiveAudio();
   if (activeCancel) {
     const cancel = activeCancel;
     activeCancel = null;
@@ -264,70 +331,108 @@ export function stopSpeech(): void {
   }
 }
 
-export type WelcomeGreetingResult = 'ended' | 'missing' | 'stopped';
+function cacheAudioBlob(key: string, blob: Blob): void {
+  if (clientAudioCache.has(key)) {
+    clientAudioCache.delete(key);
+  } else if (clientAudioCache.size >= MAX_AUDIO_CACHE) {
+    const oldest = clientAudioCache.keys().next().value;
+    if (oldest !== undefined) clientAudioCache.delete(oldest);
+  }
+  clientAudioCache.set(key, blob);
+}
 
-/**
- * Plays the user-uploaded welcome MP3 greeting for the selected voice
- * (/audio/ivana.mp3 or /audio/mark-bosna.mp3). Resolves with 'missing'
- * if the MP3 file is absent or unreadable so callers never hang.
- */
-export function playWelcomeGreeting(options?: {
-  voice?: DekiVoiceId;
-  onStart?: () => void;
-  onEnd?: (result: WelcomeGreetingResult) => void;
-  onMissing?: () => void;
-}): Promise<WelcomeGreetingResult> {
-  stopSpeech();
-  if (typeof window === 'undefined' || typeof Audio === 'undefined') {
-    options?.onMissing?.();
-    options?.onEnd?.('missing');
-    return Promise.resolve('missing');
+async function fetchGeminiAudio(
+  text: string,
+  langCode: LangCode,
+  voiceId: DekiVoiceId
+): Promise<Blob> {
+  const key = `${voiceId}:${langCode}:${text}`;
+  const cached = clientAudioCache.get(key);
+  if (cached) {
+    cacheAudioBlob(key, cached);
+    return cached;
   }
 
-  const voice = options?.voice ?? getSelectedVoice();
-  const src = DEKI_VOICES[voice].welcomeSrc;
-  const seq = ++playbackSeq;
+  const existing = inFlightTts.get(key);
+  if (existing) return existing;
 
-  return new Promise<WelcomeGreetingResult>((resolve) => {
-    let settled = false;
-    const finish = (result: WelcomeGreetingResult) => {
-      if (settled) return;
-      settled = true;
-      if (playbackSeq === seq) {
-        activeAudio = null;
-        activeCancel = null;
-      }
-      if (result === 'missing') options?.onMissing?.();
-      options?.onEnd?.(result);
-      resolve(result);
+  const task = (async () => {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, lang: langCode, voice: voiceId }),
+    });
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !contentType.startsWith('audio/')) {
+      const payload = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        payload.error || 'Deki voice audio is temporarily unavailable. Please try again.'
+      );
+    }
+
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) {
+      throw new Error('Deki voice audio was empty. Please try again.');
+    }
+
+    cacheAudioBlob(key, blob);
+    return blob;
+  })();
+
+  inFlightTts.set(key, task);
+  try {
+    return await task;
+  } finally {
+    inFlightTts.delete(key);
+  }
+}
+
+function playAudioBlob(
+  blob: Blob,
+  seq: number,
+  onFirstPlay: () => void
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (playbackSeq !== seq) {
+      reject(new DOMException('Playback canceled', 'AbortError'));
+      return;
+    }
+
+    cleanupActiveAudio();
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.preload = 'auto';
+    audio.setAttribute('playsinline', '');
+
+    activeAudio = audio;
+    activeObjectUrl = url;
+
+    audio.onplay = () => {
+      if (playbackSeq === seq) onFirstPlay();
     };
 
-    try {
-      const audio = new Audio(src);
-      audio.preload = 'auto';
-      activeAudio = audio;
-      activeCancel = () => finish('stopped');
+    audio.onended = () => {
+      if (activeAudio === audio) cleanupActiveAudio();
+      resolve();
+    };
 
-      audio.onended = () => finish('ended');
-      audio.onerror = () => finish('missing');
+    audio.onerror = () => {
+      if (activeAudio === audio) cleanupActiveAudio();
+      reject(new Error('Could not play Deki voice audio.'));
+    };
 
-      options?.onStart?.();
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          finish(playbackSeq === seq ? 'missing' : 'stopped');
-        });
-      }
-    } catch {
-      finish('missing');
-    }
+    audio.play().catch((err: unknown) => {
+      if (activeAudio === audio) cleanupActiveAudio();
+      reject(err);
+    });
   });
 }
 
 /**
- * Speaks dynamic text in any of the 10 supported languages using server-side
- * Gemini AI audio voice output (Charon for Mark, Aoede for Ivana).
- * Never uses browser speechSynthesis.
+ * Speaks text across all 10 languages using ONLY natural human Gemini AI audio
+ * output (Charon for Mark, Aoede for Ivana) via /api/tts. Never falls back to
+ * any built-in browser/OS voice.
  */
 export function speakInLang(
   text: string,
@@ -335,116 +440,108 @@ export function speakInLang(
   options?: {
     voice?: DekiVoiceId;
     onStart?: () => void;
-    onEnd?: () => void;
+    onEnd?: (reason: SpeechEndReason) => void;
     onError?: (message: string) => void;
   }
 ): void {
-  const trimmed = text.trim();
   stopSpeech();
-  if (!trimmed || typeof window === 'undefined' || typeof Audio === 'undefined') {
-    options?.onEnd?.();
+
+  const segments = splitIntoTtsSegments(text);
+  if (typeof window === 'undefined' || segments.length === 0) {
+    options?.onEnd?.(segments.length === 0 ? 'ended' : 'error');
     return;
   }
 
-  const voice = options?.voice ?? getSelectedVoice();
+  const voiceId = options?.voice ?? getSelectedVoice();
   const seq = ++playbackSeq;
-  const cacheKey = `${voice}:${langCode}:${trimmed}`;
-
-  let finished = false;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    if (playbackSeq === seq) {
-      activeAudio = null;
-      activeAbort = null;
-      activeCancel = null;
-    }
-    options?.onEnd?.();
-  };
-
-  activeCancel = finish;
-  options?.onStart?.();
-
-  const playUrl = (url: string) => {
-    if (playbackSeq !== seq) {
-      finish();
-      return;
-    }
-    try {
-      const audio = new Audio(url);
-      activeAudio = audio;
-      audio.onended = () => finish();
-      audio.onerror = () => {
-        if (playbackSeq === seq) {
-          options?.onError?.('Could not play AI voice audio.');
-        }
-        finish();
-      };
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          if (playbackSeq === seq) {
-            options?.onError?.('Tap play to allow audio playback.');
-          }
-          finish();
-        });
-      }
-    } catch {
-      if (playbackSeq === seq) {
-        options?.onError?.('Could not start AI voice audio.');
-      }
-      finish();
-    }
-  };
-
-  const cachedUrl = ttsBlobCache.get(cacheKey);
-  if (cachedUrl) {
-    ttsBlobCache.delete(cacheKey);
-    ttsBlobCache.set(cacheKey, cachedUrl);
-    playUrl(cachedUrl);
-    return;
-  }
-
   const controller = new AbortController();
   activeAbort = controller;
 
-  void fetch('/api/tts', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: trimmed.slice(0, 900), lang: langCode, voice }),
-    signal: controller.signal,
-  })
-    .then(async (resp) => {
-      if (playbackSeq !== seq) {
-        finish();
+  let finished = false;
+  let started = false;
+
+  const finish = (reason: SpeechEndReason) => {
+    if (finished) return;
+    finished = true;
+    if (playbackSeq === seq) {
+      activeAbort = null;
+      activeCancel = null;
+    }
+    options?.onEnd?.(reason);
+  };
+
+  activeCancel = () => finish('stopped');
+
+  const notifyStart = () => {
+    if (!started && playbackSeq === seq && !finished) {
+      started = true;
+      options?.onStart?.();
+    }
+  };
+
+  void (async () => {
+    try {
+      for (let i = 0; i < segments.length; i += 1) {
+        if (playbackSeq !== seq || controller.signal.aborted) {
+          finish('stopped');
+          return;
+        }
+        const blob = await fetchGeminiAudio(segments[i], langCode, voiceId);
+        if (playbackSeq !== seq || controller.signal.aborted) {
+          finish('stopped');
+          return;
+        }
+        await playAudioBlob(blob, seq, notifyStart);
+      }
+      finish('ended');
+    } catch (err: unknown) {
+      if (playbackSeq !== seq || controller.signal.aborted) {
+        finish('stopped');
         return;
       }
-      if (!resp.ok) {
-        const data = (await resp.json().catch(() => ({}))) as { error?: string };
-        options?.onError?.(data.error || 'Voice playback is temporarily unavailable.');
-        finish();
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'AbortError') {
+        finish('stopped');
         return;
       }
-      const blob = await resp.blob();
-      if (playbackSeq !== seq) {
-        finish();
-        return;
+      if (errName === 'NotAllowedError') {
+        options?.onError?.('Tap the speaker icon to play Deki voice audio.');
+      } else {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Deki voice audio is temporarily unavailable. Please try again.';
+        options?.onError?.(msg);
       }
-      if (!blob.size) {
-        options?.onError?.('Voice audio response was empty.');
-        finish();
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      rememberBlobUrl(cacheKey, url);
-      playUrl(url);
-    })
-    .catch((err: unknown) => {
-      if (playbackSeq === seq && !(err instanceof DOMException && err.name === 'AbortError')) {
-        options?.onError?.('Network error while loading AI voice.');
-      }
-      finish();
+      finish('error');
+    }
+  })();
+}
+
+/**
+ * Greets the user warmly with "Dobrodošli u MITROX GO!" in the selected
+ * language using ONLY Gemini AI audio (Aoede for Ivana, Charon for Mark).
+ */
+export function playWelcomeGreeting(
+  langCode: LangCode,
+  options?: {
+    voice?: DekiVoiceId;
+    onStart?: () => void;
+    onEnd?: (result: SpeechEndReason) => void;
+    onError?: (message: string) => void;
+  }
+): Promise<SpeechEndReason> {
+  return new Promise<SpeechEndReason>((resolve) => {
+    speakInLang(getWelcomeGreeting(langCode), langCode, {
+      voice: options?.voice,
+      onStart: options?.onStart,
+      onError: options?.onError,
+      onEnd: (reason) => {
+        options?.onEnd?.(reason);
+        resolve(reason);
+      },
     });
+  });
 }
 
 let sharedAudioCtx: AudioContext | null = null;

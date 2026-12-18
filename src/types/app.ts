@@ -259,6 +259,11 @@ export interface PartnerSession {
   online: boolean;
 }
 
+export interface DekiSource {
+  title: string;
+  url: string;
+}
+
 export interface DekiAction {
   type:
     | 'SET_RIDE_ROUTE'
@@ -266,7 +271,10 @@ export interface DekiAction {
     | 'OPEN_RESTAURANT'
     | 'FILTER_FOOD'
     | 'SWITCH_MODE'
-    | 'OPEN_PARTNER';
+    | 'OPEN_PARTNER'
+    | 'OPEN_INTERPRETER'
+    | 'ADD_REMINDER'
+    | 'OPEN_REMINDERS';
   label: string;
   pickup?: string;
   dropoff?: string;
@@ -276,6 +284,8 @@ export interface DekiAction {
   query?: string;
   mode?: AppMode;
   partnerRole?: PartnerRole;
+  reminderTime?: string;
+  reminderName?: string;
 }
 
 export interface DekiMessage {
@@ -283,6 +293,8 @@ export interface DekiMessage {
   sender: 'user' | 'assistant';
   text: string;
   action?: DekiAction;
+  sources?: DekiSource[];
+  googleSearchQuery?: string;
   executed?: boolean;
   error?: boolean;
 }

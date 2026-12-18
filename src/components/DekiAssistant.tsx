@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Loader2, MessageSquare, Send, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Loader2,
+  MessageCircleHeart,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Send,
+  Smile,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type { TranslationStrings } from '../data/i18n';
 import { RESTAURANTS } from '../data/restaurants';
 import { extractCityName } from '../data/worldwide';
@@ -9,12 +22,27 @@ import type {
   CityConfig,
   DekiAction,
   DekiMessage,
+  DekiSource,
   FoodCategory,
   LangCode,
   PartnerRole,
   VehicleTierId,
 } from '../types/app';
-import { playWelcomeGreeting, speakInLang, stopSpeech } from '../utils/speech';
+import {
+  detectWebLookupQuery,
+  runLocalDekiFallback,
+  runLocalDekiInstant,
+} from '../utils/dekiLocal';
+import {
+  type SpeechRecognitionLike,
+  getLangMeta,
+  getSpeechRecognitionCtor,
+  playWelcomeGreeting,
+  speakInLang,
+  stopSpeech,
+} from '../utils/speech';
+import { DekiGoogleCard } from './DekiGoogleCard';
+import { addMedicationReminderFromDeki } from './MedicationReminderCard';
 import { VoiceToggle, useDekiVoice } from './VoiceToggle';
 
 interface DekiAssistantProps {
@@ -31,6 +59,17 @@ interface DekiAssistantProps {
 const VALID_TIERS: VehicleTierId[] = ['go', 'comfort', 'xl', 'vip'];
 const VALID_CATEGORIES: FoodCategory[] = ['all', 'balkan', 'pizza', 'sushi', 'market', 'coffee'];
 const VALID_ROLES: PartnerRole[] = ['driver', 'fleet', 'restaurant'];
+const VALID_ACTIONS: DekiAction['type'][] = [
+  'SET_RIDE_ROUTE',
+  'BOOK_RIDE',
+  'OPEN_RESTAURANT',
+  'FILTER_FOOD',
+  'SWITCH_MODE',
+  'OPEN_INTERPRETER',
+  'ADD_REMINDER',
+  'OPEN_REMINDERS',
+  'OPEN_PARTNER',
+];
 
 export function DekiAssistant({
   city,
@@ -43,6 +82,8 @@ export function DekiAssistant({
   t,
 }: DekiAssistantProps) {
   const [voice] = useDekiVoice();
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [listening, setListening] = useState(false);
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -50,6 +91,8 @@ export function DekiAssistant({
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const recRef = useRef<SpeechRecognitionLike | null>(null);
+  const sendPromptRef = useRef<(raw: string) => Promise<void>>(async () => {});
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -59,11 +102,14 @@ export function DekiAssistant({
 
   useEffect(() => {
     return () => {
+      recRef.current?.stop();
       stopSpeech();
     };
   }, []);
 
   function closePanel() {
+    recRef.current?.stop();
+    setListening(false);
     setOpen(false);
     setSpeakingMsgId(null);
     stopSpeech();
@@ -76,7 +122,66 @@ export function DekiAssistant({
     }
     setVoiceNotice(null);
     setOpen(true);
-    void playWelcomeGreeting({ voice });
+    if (autoSpeak) {
+      void playWelcomeGreeting(lang, {
+        voice,
+        onError: (msg) => setVoiceNotice(msg),
+      });
+    }
+  }
+
+  function toggleMic() {
+    setVoiceNotice(null);
+    if (listening) {
+      recRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    stopSpeech();
+    setSpeakingMsgId(null);
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceNotice(w.voiceUnsupported);
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = getLangMeta(lang).bcp47;
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      let latestFinal = '';
+      rec.onresult = (event) => {
+        let combined = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          const piece = event.results[i][0]?.transcript ?? '';
+          combined += piece;
+          if (event.results[i].isFinal) {
+            latestFinal += ` ${piece}`;
+          }
+        }
+        setInput(combined.trim());
+      };
+      rec.onerror = (event) => {
+        setListening(false);
+        if (event.error !== 'aborted' && event.error !== 'no-speech') {
+          setVoiceNotice(w.voiceUnsupported);
+        }
+      };
+      rec.onend = () => {
+        setListening(false);
+        const finalText = latestFinal.trim();
+        if (finalText) {
+          void sendPromptRef.current(finalText);
+        }
+      };
+      recRef.current = rec;
+      rec.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setVoiceNotice(w.voiceUnsupported);
+    }
   }
 
   function toggleSpeakMessage(id: string, text: string) {
@@ -95,6 +200,7 @@ export function DekiAssistant({
   }
 
   const w = WORLDWIDE_TEXT[lang];
+  const langMeta = getLangMeta(lang);
   const station =
     city?.landmarks.find((l) => l.id === city.stationLandmarkId)?.name ??
     city?.landmarks[1]?.name ??
@@ -102,22 +208,74 @@ export function DekiAssistant({
   const locLabel =
     city?.name || extractCityName(savedAddress) || savedAddress || w.worldwideShort;
 
-  const starterPrompts = [
-    t.dekiPromptRide.replace('{station}', station),
-    t.dekiPromptFood,
-    t.dekiPromptPartner,
+  const starterPrompts: { text: string; kind?: 'chat' | 'joke' }[] = [
+    { text: t.dekiPromptChat, kind: 'chat' },
+    { text: t.dekiPromptJoke, kind: 'joke' },
+    { text: t.dekiPromptRide.replace('{station}', station) },
+    { text: t.dekiPromptFood },
+    { text: t.dekiPromptPartner },
   ];
+
+  function commitAssistantReply(
+    rawReply: string,
+    opts: {
+      action?: DekiAction;
+      sources?: DekiSource[];
+      googleSearchQuery?: string;
+    } = {}
+  ) {
+    const replyId = `da-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const replyText = rawReply.trim();
+    if (
+      opts.action?.type === 'ADD_REMINDER' &&
+      opts.action.reminderTime &&
+      opts.action.reminderName
+    ) {
+      addMedicationReminderFromDeki(opts.action.reminderTime, opts.action.reminderName);
+    }
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: replyId,
+        sender: 'assistant',
+        text: replyText,
+        action: opts.action,
+        sources: opts.sources,
+        googleSearchQuery: opts.googleSearchQuery,
+      },
+    ]);
+    if (autoSpeak) {
+      setVoiceNotice(null);
+      speakInLang(replyText, lang, {
+        voice,
+        onStart: () => setSpeakingMsgId(replyId),
+        onEnd: () => setSpeakingMsgId((curr) => (curr === replyId ? null : curr)),
+        onError: (msg) => setVoiceNotice(msg),
+      });
+    }
+  }
 
   async function sendPrompt(raw: string) {
     const text = raw.trim();
     if (!text || loading) return;
 
+    const cityLabel = savedAddress || city?.label || '';
     const userMsg: DekiMessage = { id: `du-${Date.now()}`, sender: 'user', text };
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setInput('');
-    setLoading(true);
+    setVoiceNotice(null);
 
+    const instant = runLocalDekiInstant(text, { lang, cityName: cityLabel });
+    if (instant) {
+      commitAssistantReply(instant.reply, {
+        action: instant.action,
+        googleSearchQuery: instant.googleSearchQuery,
+      });
+      return;
+    }
+
+    setLoading(true);
     try {
       const restaurantsSummary = RESTAURANTS.map(
         (r) =>
@@ -131,10 +289,11 @@ export function DekiAssistant({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
-          history: nextHistory.slice(-6).map((m) => ({ sender: m.sender, text: m.text })),
+          history: nextHistory.slice(-10).map((m) => ({ sender: m.sender, text: m.text })),
           lang,
           voice,
-          cityName: savedAddress || city?.label || '',
+          cityName: cityLabel,
+          preferSearch: Boolean(detectWebLookupQuery(text, cityLabel)),
           mode,
           pickup,
           dropoff,
@@ -143,23 +302,35 @@ export function DekiAssistant({
         }),
       });
 
-      const data = (await res.json().catch(() => ({}))) as Record<string, string>;
+      const data = (await res.json().catch(() => ({}))) as {
+        reply?: string;
+        actionType?: string;
+        actionLabel?: string;
+        pickup?: string;
+        dropoff?: string;
+        tier?: string;
+        restaurantId?: string;
+        category?: string;
+        query?: string;
+        mode?: string;
+        partnerRole?: string;
+        reminderTime?: string;
+        reminderName?: string;
+        googleSearchQuery?: string;
+        sources?: { title?: string; url?: string }[];
+      };
 
       if (!res.ok || !data.reply) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `de-${Date.now()}`,
-            sender: 'assistant',
-            text: data.error || 'Deki could not respond right now. Please try again.',
-            error: true,
-          },
-        ]);
+        const fb = runLocalDekiFallback(text, { lang, cityName: cityLabel });
+        commitAssistantReply(fb.reply, {
+          action: fb.action,
+          googleSearchQuery: fb.googleSearchQuery,
+        });
         return;
       }
 
       let action: DekiAction | undefined;
-      if (data.actionType && data.actionType !== 'NONE') {
+      if (data.actionType && VALID_ACTIONS.includes(data.actionType as DekiAction['type'])) {
         const type = data.actionType as DekiAction['type'];
         const label = data.actionLabel || data.dropoff || t.dekiDone;
         action = {
@@ -179,35 +350,48 @@ export function DekiAssistant({
           partnerRole: VALID_ROLES.includes(data.partnerRole as PartnerRole)
             ? (data.partnerRole as PartnerRole)
             : undefined,
+          reminderTime: data.reminderTime || undefined,
+          reminderName: data.reminderName || undefined,
         };
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `da-${Date.now()}`,
-          sender: 'assistant',
-          text: data.reply,
-          action,
-        },
-      ]);
+      const sources: DekiSource[] | undefined = Array.isArray(data.sources)
+        ? data.sources
+            .filter(
+              (s): s is { title?: string; url: string } =>
+                typeof s?.url === 'string' && s.url.trim().length > 0
+            )
+            .map((s) => ({ title: typeof s.title === 'string' ? s.title : '', url: s.url }))
+        : undefined;
+      const googleSearchQuery =
+        (typeof data.googleSearchQuery === 'string' && data.googleSearchQuery.trim()) ||
+        detectWebLookupQuery(text, cityLabel) ||
+        undefined;
+
+      commitAssistantReply(data.reply, {
+        action,
+        sources: sources && sources.length > 0 ? sources : undefined,
+        googleSearchQuery,
+      });
     } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `de-${Date.now()}`,
-          sender: 'assistant',
-          text: 'Network error connecting to Deki AI Asistent. Please retry.',
-          error: true,
-        },
-      ]);
+      const fb = runLocalDekiFallback(text, { lang, cityName: cityLabel });
+      commitAssistantReply(fb.reply, {
+        action: fb.action,
+        googleSearchQuery: fb.googleSearchQuery,
+      });
     } finally {
       setLoading(false);
     }
   }
 
+  sendPromptRef.current = sendPrompt;
+
   function handleActionClick(msgId: string, action: DekiAction) {
-    onExecuteAction(action);
+    const forwarded =
+      action.type === 'ADD_REMINDER' && action.reminderTime && action.reminderName
+        ? { ...action, type: 'OPEN_REMINDERS' as const }
+        : action;
+    onExecuteAction(forwarded);
     setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, executed: true } : m)));
     if (window.innerWidth < 640) {
       closePanel();
@@ -245,15 +429,42 @@ export function DekiAssistant({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex items-center justify-start">
+            <div className="flex items-center justify-between gap-2">
               <VoiceToggle
                 size="sm"
                 onChange={(next) => {
                   setVoiceNotice(null);
                   setSpeakingMsgId(null);
-                  void playWelcomeGreeting({ voice: next });
+                  if (autoSpeak) {
+                    void playWelcomeGreeting(lang, {
+                      voice: next,
+                      onError: (msg) => setVoiceNotice(msg),
+                    });
+                  }
                 }}
               />
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoSpeak((prev) => {
+                    const next = !prev;
+                    if (!next) {
+                      stopSpeech();
+                      setSpeakingMsgId(null);
+                    }
+                    return next;
+                  });
+                }}
+                aria-pressed={autoSpeak}
+                aria-label={autoSpeak ? 'Mute voice replies' : 'Unmute voice replies'}
+                className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  autoSpeak
+                    ? 'bg-[#D4AF37]/15 border-[#D4AF37]/40 text-[#F7DC80]'
+                    : 'bg-[#0E0E13] border-[#26242C] text-[#78716C] hover:text-[#E7E3DA]'
+                }`}
+              >
+                {autoSpeak ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              </button>
             </div>
           </div>
 
@@ -284,12 +495,22 @@ export function DekiAssistant({
               <div className="flex flex-col gap-1.5 pt-1">
                 {starterPrompts.map((prompt) => (
                   <button
-                    key={prompt}
+                    key={prompt.text}
                     type="button"
-                    onClick={() => sendPrompt(prompt)}
-                    className="text-left text-xs text-[#E6C768] hover:text-[#F5F2EB] bg-[#101014] hover:bg-[#D4AF37]/12 border border-[#D4AF37]/25 rounded-xl px-3 py-2.5 transition-colors cursor-pointer"
+                    onClick={() => sendPrompt(prompt.text)}
+                    className={`text-left text-xs rounded-xl px-3 py-2.5 transition-colors cursor-pointer flex items-center gap-2 ${
+                      prompt.kind === 'chat'
+                        ? 'text-[#F7DC80] hover:text-[#FFF8D6] bg-[#D4AF37]/14 hover:bg-[#D4AF37]/22 border border-[#D4AF37]/45 font-medium'
+                        : 'text-[#E6C768] hover:text-[#F5F2EB] bg-[#101014] hover:bg-[#D4AF37]/12 border border-[#D4AF37]/25'
+                    }`}
                   >
-                    “{prompt}”
+                    {prompt.kind === 'chat' && (
+                      <MessageCircleHeart className="w-3.5 h-3.5 shrink-0 text-[#F7DC80]" />
+                    )}
+                    {prompt.kind === 'joke' && (
+                      <Smile className="w-3.5 h-3.5 shrink-0 text-[#2DD4BF]" />
+                    )}
+                    <span className="min-w-0 leading-snug">“{prompt.text}”</span>
                   </button>
                 ))}
               </div>
@@ -331,6 +552,13 @@ export function DekiAssistant({
                       </button>
                     )}
                   </div>
+                  {m.sender === 'assistant' && (
+                    <DekiGoogleCard
+                      query={m.googleSearchQuery}
+                      sources={m.sources}
+                      lang={lang}
+                    />
+                  )}
                   {m.action && (
                     <button
                       type="button"
@@ -377,12 +605,26 @@ export function DekiAssistant({
           >
             <input
               type="text"
+              dir={langMeta.dir}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={t.dekiPlaceholder}
               maxLength={800}
               className="flex-1 min-w-0 min-h-[42px] rounded-xl bg-[#121217] border border-[#26242C] focus:border-[#D4AF37]/60 px-3 text-xs sm:text-sm text-[#F5F2EB] placeholder:text-[#78716C] outline-none"
             />
+            <button
+              type="button"
+              onClick={toggleMic}
+              aria-pressed={listening}
+              aria-label={listening ? w.voiceAddressStop : t.dekiPromptChat}
+              className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                listening
+                  ? 'bg-[#2DD4BF] border-[#5EEAD4] text-[#041210] animate-voice-pulse'
+                  : 'bg-[#121217] hover:bg-[#1B1B23] border-[#D4AF37]/35 text-[#E6C768]'
+              }`}
+            >
+              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
             <button
               type="submit"
               disabled={loading || !input.trim()}

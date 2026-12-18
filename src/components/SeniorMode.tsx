@@ -14,7 +14,6 @@ import {
   Phone,
   PhoneCall,
   Plus,
-  RotateCcw,
   ShoppingBag,
   Trash2,
   Volume2,
@@ -34,6 +33,7 @@ import { extractCityName } from '../data/worldwide';
 import { WORLDWIDE_TEXT } from '../data/worldwideI18n';
 import type {
   CityConfig,
+  DekiSource,
   EmergencyContact,
   FoodOrder,
   LangCode,
@@ -43,7 +43,11 @@ import type {
   RideStatus,
 } from '../types/app';
 import {
-  type DekiVoiceId,
+  detectWebLookupQuery,
+  runLocalDekiFallback,
+  runLocalDekiInstant,
+} from '../utils/dekiLocal';
+import {
   type SpeechRecognitionLike,
   getLangMeta,
   getSpeechRecognitionCtor,
@@ -52,11 +56,12 @@ import {
   speakInLang,
   stopSpeech,
 } from '../utils/speech';
+import { DekiGoogleCard } from './DekiGoogleCard';
 import { launchFlyToBasket } from './FlyToBasketOverlay';
 import { GroceryIcon } from './GroceryIcon';
 import { LanguageDropdown } from './LanguageDropdown';
 import { LiveInterpreter } from './LiveInterpreter';
-import { MedicationReminderCard } from './MedicationReminderCard';
+import { MedicationReminderCard, addMedicationReminderFromDeki } from './MedicationReminderCard';
 import { VoiceToggle, useDekiVoice } from './VoiceToggle';
 
 const QUICK_ADD_IDS = [
@@ -69,6 +74,15 @@ const QUICK_ADD_IDS = [
   'gr-jaja',
   'gr-lekovi',
 ];
+
+const CONVERSATIONAL_CUE_RE =
+  /(\?|pri[cč]aj|ispri[cč]aj|rede mit mir|erz[aä]hl|tell me|talk with me|\bvic(?:a|eve|em)?\b|\bwitz\b|\bjokes?\b|(?<!\p{L})[sš]al[au](?!\p{L})|se[cć]am|sje[cć]am|erinnere|remember|\bsavj?et\b|\btipps?\b|\btravel\b|putovanj|kako si|wie geht|how are you|parla con me|racconta|battuta|μ[ίι]λησ|αστε[ίι]ο|sohbet|şaka|поговори|шутк|porozmawiaj|żart|vorbe[sș]te|glum[aă]|تحدث معي|طرفة|voli[sš] li|magst du|do you like|za[sš]to|\bwarum\b|\bwhy\b|\bko si\b|\bwer bist\b|\bwho are you\b)/iu;
+
+const DIRECT_ASSISTANT_RE =
+  /(podset|erinner|remind|ricord|θυμ[ιί]σ|hatırlat|напомн|przypomn|aminte[sș]t|ذكرني|prevod|dolmetsch|[uü]bersetz|translat|traduc|μετ[αά]φρασ|çevir|перевед|przet[łl]umac|ترجم|(?<!\p{L})vic(?:a|eve|em)?(?!\p{L})|(?<!\p{L})witz(?!\p{L})|\bjokes?\b|pri[cč][au]|geschicht|\bstory\b|anegdot|anekdot)/iu;
+
+const PHARMACY_WORD_RE =
+  /(apotek|apotheke|pharmacy|medik|lekov|lijek|φαρμακ|аптек|farmaci|صيدلي|eczane|medicine|medicines|painkiller|tablett|tablete)/i;
 
 interface SeniorModeProps {
   city: CityConfig | null;
@@ -125,7 +139,8 @@ export function SeniorMode({
   const [dekiReply, setDekiReply] = useState<{
     text: string;
     prompt: string;
-    error?: boolean;
+    sources?: DekiSource[];
+    googleSearchQuery?: string;
   } | null>(null);
   const [chatHistory, setChatHistory] = useState<{ sender: 'user' | 'assistant'; text: string }[]>([]);
 
@@ -145,12 +160,13 @@ export function SeniorMode({
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const addrRecRef = useRef<SpeechRecognitionLike | null>(null);
-  const greetedVoiceRef = useRef<DekiVoiceId | null>(null);
+  const greetedKeyRef = useRef<string | null>(null);
   const addressSectionRef = useRef<HTMLDivElement | null>(null);
   const arcadeBtnRef = useRef<HTMLButtonElement | null>(null);
   const receiptRef = useRef<HTMLDivElement | null>(null);
   const ridePickerRef = useRef<HTMLDivElement | null>(null);
   const interpreterRef = useRef<HTMLDivElement | null>(null);
+  const medReminderRef = useRef<HTMLDivElement | null>(null);
 
   const c = SENIOR_COPY[appLang];
   const w = WORLDWIDE_TEXT[appLang];
@@ -189,6 +205,7 @@ export function SeniorMode({
   }
 
   function speak(text: string, tag: 'receipt' | 'reply' | 'other' = 'other') {
+    setMicError(null);
     speakInLang(text, appLang, {
       voice,
       onStart: () => setSpeakingTag(tag),
@@ -271,9 +288,117 @@ export function SeniorMode({
     });
   }
 
+  function applyCompanionResult(
+    rawText: string,
+    rawReply: string,
+    opts: {
+      actionType?: string;
+      dropoff?: string;
+      category?: string;
+      query?: string;
+      reminderTime?: string;
+      reminderName?: string;
+      sources?: DekiSource[];
+      googleSearchQuery?: string;
+    } = {}
+  ) {
+    const replyText = rawReply.trim();
+    setDekiReply({
+      text: replyText,
+      prompt: rawText,
+      sources: opts.sources,
+      googleSearchQuery: opts.googleSearchQuery,
+    });
+    setChatHistory((prev) =>
+      [
+        ...prev,
+        { sender: 'user' as const, text: rawText },
+        { sender: 'assistant' as const, text: replyText },
+      ].slice(-10)
+    );
+    speak(replyText, 'reply');
+
+    if (
+      (opts.actionType === 'SET_RIDE_ROUTE' || opts.actionType === 'BOOK_RIDE') &&
+      opts.dropoff
+    ) {
+      setCustomRideDest(opts.dropoff);
+      setShowRidePicker(true);
+      window.setTimeout(
+        () => ridePickerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+        180
+      );
+    } else if (opts.actionType === 'FILTER_FOOD' && opts.category === 'market') {
+      const marketQuery = (opts.query || '').trim();
+      let matchedMarket = marketQuery ? parseSeniorGroceryOrder(marketQuery).matched : [];
+      if (matchedMarket.length === 0 && PHARMACY_WORD_RE.test(`${marketQuery} ${rawText}`)) {
+        const medItem = GROCERY_ITEMS.find((g) => g.id === 'gr-lekovi');
+        if (medItem) {
+          matchedMarket = [{ item: medItem, quantity: 1, lineTotal: medItem.priceEur }];
+        }
+      }
+      if (matchedMarket.length > 0) {
+        setLines((prev) => {
+          const byId = new Map<string, MatchedGroceryLine>();
+          for (const existing of prev) byId.set(existing.item.id, existing);
+          for (const added of matchedMarket) {
+            const existing = byId.get(added.item.id);
+            const nextQty = existing ? Math.min(20, existing.quantity + added.quantity) : added.quantity;
+            byId.set(added.item.id, {
+              item: added.item,
+              quantity: nextQty,
+              lineTotal: Number((added.item.priceEur * nextQty).toFixed(2)),
+            });
+          }
+          return Array.from(byId.values());
+        });
+        launchMatchedFlights(matchedMarket, getArcadeRect());
+      }
+    } else if (opts.actionType === 'OPEN_INTERPRETER') {
+      setShowInterpreter(true);
+      window.setTimeout(
+        () => interpreterRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+        180
+      );
+    } else if (opts.actionType === 'ADD_REMINDER') {
+      if (opts.reminderTime && opts.reminderName) {
+        addMedicationReminderFromDeki(opts.reminderTime, opts.reminderName);
+      }
+      window.setTimeout(
+        () => medReminderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+        180
+      );
+    } else if (opts.actionType === 'OPEN_REMINDERS') {
+      window.setTimeout(
+        () => medReminderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+        180
+      );
+    }
+  }
+
   async function askDekiCompanion(rawText: string) {
-    setThinking(true);
+    const cityLabel = deliveryAddress || city?.label || '';
     setEmptyWarning(false);
+
+    const instant = runLocalDekiInstant(rawText, {
+      lang: appLang,
+      cityName: cityLabel,
+      seniorFriendly: true,
+    });
+    if (instant) {
+      applyCompanionResult(rawText, instant.reply, {
+        actionType: instant.action?.type,
+        dropoff: instant.action?.dropoff,
+        category: instant.action?.category,
+        query: instant.action?.query,
+        reminderTime: instant.action?.reminderTime,
+        reminderName: instant.action?.reminderName,
+        googleSearchQuery: instant.googleSearchQuery,
+      });
+      return;
+    }
+
+    setThinking(true);
     try {
       const resp = await fetch('/api/deki', {
         method: 'POST',
@@ -282,42 +407,77 @@ export function SeniorMode({
           message: rawText,
           lang: appLang,
           voice,
-          cityName: deliveryAddress || city?.label || '',
+          cityName: cityLabel,
           seniorFriendly: true,
-          history: chatHistory.slice(-4),
+          preferSearch: Boolean(detectWebLookupQuery(rawText, cityLabel)),
+          history: chatHistory.slice(-10),
         }),
       });
       const data = (await resp.json().catch(() => ({}))) as {
         reply?: string;
         actionType?: string;
         dropoff?: string;
-        error?: string;
+        category?: string;
+        query?: string;
+        reminderTime?: string;
+        reminderName?: string;
+        googleSearchQuery?: string;
+        sources?: { title?: string; url?: string }[];
       };
       if (!resp.ok || !data.reply) {
-        setDekiReply({
-          text: data.error || 'Deki could not reply right now. Please try again.',
-          prompt: rawText,
-          error: true,
+        const fb = runLocalDekiFallback(rawText, {
+          lang: appLang,
+          cityName: cityLabel,
+          seniorFriendly: true,
+        });
+        applyCompanionResult(rawText, fb.reply, {
+          actionType: fb.action?.type,
+          dropoff: fb.action?.dropoff,
+          category: fb.action?.category,
+          query: fb.action?.query,
+          reminderTime: fb.action?.reminderTime,
+          reminderName: fb.action?.reminderName,
+          googleSearchQuery: fb.googleSearchQuery,
         });
         return;
       }
-      const replyText = data.reply.trim();
-      setDekiReply({ text: replyText, prompt: rawText });
-      setChatHistory((prev) =>
-        [...prev, { sender: 'user' as const, text: rawText }, { sender: 'assistant' as const, text: replyText }].slice(-6)
-      );
-      speak(replyText, 'reply');
+      const sources: DekiSource[] | undefined = Array.isArray(data.sources)
+        ? data.sources
+            .filter(
+              (s): s is { title?: string; url: string } =>
+                typeof s?.url === 'string' && s.url.trim().length > 0
+            )
+            .map((s) => ({ title: typeof s.title === 'string' ? s.title : '', url: s.url }))
+        : undefined;
+      const googleSearchQuery =
+        (typeof data.googleSearchQuery === 'string' && data.googleSearchQuery.trim()) ||
+        detectWebLookupQuery(rawText, cityLabel) ||
+        undefined;
 
-      if ((data.actionType === 'SET_RIDE_ROUTE' || data.actionType === 'BOOK_RIDE') && data.dropoff) {
-        setCustomRideDest(data.dropoff);
-        setShowRidePicker(true);
-        window.setTimeout(() => ridePickerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 180);
-      }
+      applyCompanionResult(rawText, data.reply, {
+        actionType: data.actionType,
+        dropoff: data.dropoff,
+        category: data.category,
+        query: data.query,
+        reminderTime: data.reminderTime,
+        reminderName: data.reminderName,
+        sources: sources && sources.length > 0 ? sources : undefined,
+        googleSearchQuery,
+      });
     } catch {
-      setDekiReply({
-        text: 'Network error while reaching Deki. Please try again.',
-        prompt: rawText,
-        error: true,
+      const fb = runLocalDekiFallback(rawText, {
+        lang: appLang,
+        cityName: cityLabel,
+        seniorFriendly: true,
+      });
+      applyCompanionResult(rawText, fb.reply, {
+        actionType: fb.action?.type,
+        dropoff: fb.action?.dropoff,
+        category: fb.action?.category,
+        query: fb.action?.query,
+        reminderTime: fb.action?.reminderTime,
+        reminderName: fb.action?.reminderName,
+        googleSearchQuery: fb.googleSearchQuery,
       });
     } finally {
       setThinking(false);
@@ -342,13 +502,27 @@ export function SeniorMode({
     const mode = options?.mode ?? 'merge';
     const fromRect = options?.fromRect ?? getArcadeRect();
 
-    if (options?.forceChat) {
+    if (options?.forceChat || DIRECT_ASSISTANT_RE.test(trimmed)) {
       await askDekiCompanion(trimmed);
       return;
     }
 
+    const conversational = CONVERSATIONAL_CUE_RE.test(trimmed);
+    const hasDigits = /\d/.test(trimmed);
     const parsed = parseSeniorGroceryOrder(trimmed);
-    if (parsed.matched.length > 0) {
+    const singleWebLookup =
+      parsed.matched.length <= 1 && !hasDigits && Boolean(detectWebLookupQuery(trimmed, ''));
+    const treatAsDirectGrocery =
+      parsed.matched.length > 0 &&
+      !singleWebLookup &&
+      !(conversational && parsed.matched.length === 1 && !hasDigits) &&
+      !(
+        parsed.matched.length === 1 &&
+        parsed.matched[0].item.id === 'gr-lekovi' &&
+        trimmed.split(/\s+/).length >= 4 &&
+        !hasDigits
+      );
+    if (treatAsDirectGrocery) {
       setEmptyWarning(false);
       setDekiReply(null);
       setUnmatched(parsed.unmatched);
@@ -381,7 +555,7 @@ export function SeniorMode({
     }
 
     const rideIntent = detectSeniorRideIntent(trimmed);
-    if (rideIntent.isRide) {
+    if (rideIntent.isRide && !conversational) {
       setEmptyWarning(false);
       setShowRidePicker(true);
       if (rideIntent.destination === 'DOCTOR') {
@@ -470,17 +644,20 @@ export function SeniorMode({
       return;
     }
 
-    if (greetedVoiceRef.current !== voice) {
-      greetedVoiceRef.current = voice;
-      void playWelcomeGreeting({
+    const greetKey = `${voice}:${appLang}`;
+    if (greetedKeyRef.current !== greetKey) {
+      greetedKeyRef.current = greetKey;
+      setGreetingPlaying(true);
+      void playWelcomeGreeting(appLang, {
         voice,
         onStart: () => setGreetingPlaying(true),
         onEnd: (res) => {
           setGreetingPlaying(false);
-          if (res === 'ended' || res === 'missing') {
+          if (res === 'ended' || res === 'error') {
             startListening();
           }
         },
+        onError: (msg) => setMicError(msg),
       });
       return;
     }
@@ -1064,11 +1241,13 @@ export function SeniorMode({
               setListening(false);
             }
             stopVoice();
-            greetedVoiceRef.current = next;
-            void playWelcomeGreeting({
+            greetedKeyRef.current = `${next}:${appLang}`;
+            setGreetingPlaying(true);
+            void playWelcomeGreeting(appLang, {
               voice: next,
               onStart: () => setGreetingPlaying(true),
               onEnd: () => setGreetingPlaying(false),
+              onError: (msg) => setMicError(msg),
             });
           }}
         />
@@ -1116,52 +1295,37 @@ export function SeniorMode({
 
         {/* Warm Deki Companion Reply ("mali razgovor") */}
         {dekiReply && (
-          <div
-            className={`w-full rounded-2xl border-2 p-4 sm:p-5 text-left space-y-3 ${
-              dekiReply.error
-                ? 'bg-rose-950/50 border-rose-400/60'
-                : 'bg-[#17140B] border-[#F2CF5E]'
-            }`}
-          >
+          <div className="w-full rounded-2xl border-2 border-[#F2CF5E] bg-[#17140B] p-4 sm:p-5 text-left space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <p
-                className={`inline-flex items-center gap-2 text-base font-extrabold ${
-                  dekiReply.error ? 'text-rose-200' : 'text-[#F2CF5E]'
-                }`}
-              >
+              <p className="inline-flex items-center gap-2 text-base font-extrabold text-[#F2CF5E]">
                 <MessageCircleHeart className="w-5 h-5 shrink-0" />
                 <span>{c.dekiReplyTitle}</span>
               </p>
-              {dekiReply.error ? (
-                <button
-                  type="button"
-                  onClick={() => void askDekiCompanion(dekiReply.prompt)}
-                  className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl bg-rose-500/20 border border-rose-300/50 text-rose-100 text-sm font-bold cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>{w.retry}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (speakingTag === 'reply') stopVoice();
-                    else speak(dekiReply.text, 'reply');
-                  }}
-                  className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl bg-[#26200E] border border-[#F2CF5E]/60 text-[#FFF2BD] text-sm font-bold cursor-pointer"
-                >
-                  {speakingTag === 'reply' ? (
-                    <VolumeX className="w-4 h-4" />
-                  ) : (
-                    <Volume2 className="w-4 h-4" />
-                  )}
-                  <span>{speakingTag === 'reply' ? c.stopVoice : c.readAloud}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (speakingTag === 'reply') stopVoice();
+                  else speak(dekiReply.text, 'reply');
+                }}
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl bg-[#26200E] border border-[#F2CF5E]/60 text-[#FFF2BD] text-sm font-bold cursor-pointer"
+              >
+                {speakingTag === 'reply' ? (
+                  <VolumeX className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+                <span>{speakingTag === 'reply' ? c.stopVoice : c.readAloud}</span>
+              </button>
             </div>
             <p className="text-lg sm:text-xl font-medium text-white leading-relaxed break-words">
               {dekiReply.text}
             </p>
+            <DekiGoogleCard
+              query={dekiReply.googleSearchQuery}
+              sources={dekiReply.sources}
+              lang={appLang}
+              large
+            />
           </div>
         )}
 
@@ -1229,7 +1393,9 @@ export function SeniorMode({
       </div>
 
       {/* Medication Reminder ("PODSETNIK ZA LEKOVE") */}
-      <MedicationReminderCard lang={appLang} />
+      <div ref={medReminderRef} className="scroll-mt-24">
+        <MedicationReminderCard lang={appLang} />
+      </div>
 
       {/* Quick-add everyday staples (with icons & fly-into-basket) */}
       <div className="space-y-3">

@@ -26,6 +26,7 @@ import {
 } from '../utils/speech';
 
 const STORAGE_KEY = 'mx_med_reminders_v1';
+const REMINDERS_EVENT = 'mx:med-reminders-updated';
 
 const DEFAULT_REMINDERS: MedicationReminder[] = [
   {
@@ -66,6 +67,29 @@ function loadReminders(): MedicationReminder[] {
   }
 }
 
+export function addMedicationReminderFromDeki(time: string, name: string): MedicationReminder | null {
+  if (typeof window === 'undefined') return null;
+  const cleanedTime = /^\d{2}:\d{2}$/.test(time.trim()) ? time.trim() : '09:00';
+  const cleanedName = name.trim().slice(0, 80);
+  if (!cleanedName) return null;
+  const existing = loadReminders();
+  const created: MedicationReminder = {
+    id: `med-${Date.now()}`,
+    time: cleanedTime,
+    name: cleanedName,
+    enabled: true,
+    takenDate: null,
+    takenAt: null,
+  };
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...existing, created]));
+    window.dispatchEvent(new CustomEvent(REMINDERS_EVENT));
+  } catch {
+    // Ignore storage quota restrictions
+  }
+  return created;
+}
+
 interface MedicationReminderCardProps {
   lang: LangCode;
 }
@@ -98,6 +122,15 @@ export function MedicationReminderCard({ lang }: MedicationReminderCardProps) {
       // Ignore storage quota restrictions
     }
   }, [reminders]);
+
+  useEffect(() => {
+    const onExternalUpdate = () => {
+      const latest = loadReminders();
+      setReminders((prev) => (JSON.stringify(prev) === JSON.stringify(latest) ? prev : latest));
+    };
+    window.addEventListener(REMINDERS_EVENT, onExternalUpdate);
+    return () => window.removeEventListener(REMINDERS_EVENT, onExternalUpdate);
+  }, []);
 
   const getDisplayName = useCallback(
     (r: MedicationReminder) => {

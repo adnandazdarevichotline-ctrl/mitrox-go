@@ -15,6 +15,7 @@ import { FlyToBasketOverlay } from './components/FlyToBasketOverlay';
 import { Header } from './components/Header';
 import { HomeHub } from './components/HomeHub';
 import { LiveInterpreter } from './components/LiveInterpreter';
+import { addMedicationReminderFromDeki } from './components/MedicationReminderCard';
 import { PartnerModal } from './components/PartnerModal';
 import { RideModule } from './components/RideModule';
 import { SeniorMode } from './components/SeniorMode';
@@ -647,6 +648,21 @@ export default function App() {
     }
     if (action.type === 'SWITCH_MODE' && action.mode) {
       setView(action.mode);
+      return;
+    }
+    if (action.type === 'OPEN_INTERPRETER') {
+      openView('interpreter');
+      return;
+    }
+    if (action.type === 'ADD_REMINDER') {
+      if (action.reminderTime && action.reminderName) {
+        addMedicationReminderFromDeki(action.reminderTime, action.reminderName);
+      }
+      openView('senior');
+      return;
+    }
+    if (action.type === 'OPEN_REMINDERS') {
+      openView('senior');
       return;
     }
     if (action.type === 'OPEN_PARTNER') {
