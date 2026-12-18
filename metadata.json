@@ -1,0 +1,8 @@
+{
+  "name": "MITROX GO",
+  "description": "Worldwide ride-hailing, food and supermarket delivery, live two-way voice translator, and Senior Mode with Deki.",
+  "requestFramePermissions": ["geolocation", "microphone"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

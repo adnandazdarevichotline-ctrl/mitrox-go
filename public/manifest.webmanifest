@@ -1,0 +1,17 @@
+{
+  "name": "MITROX GO — Ride & Express Delivery",
+  "short_name": "MITROX GO",
+  "description": "Worldwide ride-hailing, food & supermarket delivery, live two-way voice translator, and Senior Mode with Deki.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#070709",
+  "theme_color": "#070709",
+  "icons": [
+    {
+      "src": "/assets/aistudio/MITROX_GO__2__b3a52df9.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
