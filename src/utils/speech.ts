@@ -6,8 +6,6 @@ export interface LanguageMeta {
   shortName: string;
   label: string;
   bcp47: string;
-  voicePattern: RegExp;
-  strictLocalePattern: RegExp;
   htmlLang: string;
   dir: 'ltr' | 'rtl';
 }
@@ -19,8 +17,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'Deutsch',
     label: 'Deutsch (DE)',
     bcp47: 'de-DE',
-    voicePattern: /^de([-_]|$)/i,
-    strictLocalePattern: /^de[-_](de|at|ch)$/i,
     htmlLang: 'de',
     dir: 'ltr',
   },
@@ -30,8 +26,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'BHS',
     label: 'Bosanski / Hrvatski / Srpski (BHS)',
     bcp47: 'hr-HR',
-    voicePattern: /^(hr|sr|bs|sh)([-_]|$)/i,
-    strictLocalePattern: /^(hr[-_]hr|sr[-_]rs|sr[-_]latn[-_]rs|bs[-_]ba)$/i,
     htmlLang: 'bs',
     dir: 'ltr',
   },
@@ -41,8 +35,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'Italiano',
     label: 'Italiano (IT)',
     bcp47: 'it-IT',
-    voicePattern: /^it([-_]|$)/i,
-    strictLocalePattern: /^it[-_]it$/i,
     htmlLang: 'it',
     dir: 'ltr',
   },
@@ -52,8 +44,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'Ελληνικά',
     label: 'Ελληνικά (GR)',
     bcp47: 'el-GR',
-    voicePattern: /^el([-_]|$)/i,
-    strictLocalePattern: /^el[-_]gr$/i,
     htmlLang: 'el',
     dir: 'ltr',
   },
@@ -63,8 +53,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'Türkçe',
     label: 'Türkçe (TR)',
     bcp47: 'tr-TR',
-    voicePattern: /^tr([-_]|$)/i,
-    strictLocalePattern: /^tr[-_]tr$/i,
     htmlLang: 'tr',
     dir: 'ltr',
   },
@@ -74,8 +62,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'Русский',
     label: 'Русский (RU)',
     bcp47: 'ru-RU',
-    voicePattern: /^ru([-_]|$)/i,
-    strictLocalePattern: /^ru[-_]ru$/i,
     htmlLang: 'ru',
     dir: 'ltr',
   },
@@ -85,8 +71,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'Polski',
     label: 'Polski (PL)',
     bcp47: 'pl-PL',
-    voicePattern: /^pl([-_]|$)/i,
-    strictLocalePattern: /^pl[-_]pl$/i,
     htmlLang: 'pl',
     dir: 'ltr',
   },
@@ -96,8 +80,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'Română',
     label: 'Română (RO)',
     bcp47: 'ro-RO',
-    voicePattern: /^ro([-_]|$)/i,
-    strictLocalePattern: /^ro[-_]ro$/i,
     htmlLang: 'ro',
     dir: 'ltr',
   },
@@ -107,8 +89,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'العربية',
     label: 'العربية (AR)',
     bcp47: 'ar-SA',
-    voicePattern: /^ar([-_]|$)/i,
-    strictLocalePattern: /^ar[-_](sa|eg|ae|xa|001|jo|lb)$/i,
     htmlLang: 'ar',
     dir: 'rtl',
   },
@@ -118,8 +98,6 @@ export const LANGUAGE_META: LanguageMeta[] = [
     shortName: 'English',
     label: 'English (EN)',
     bcp47: 'en-US',
-    voicePattern: /^en([-_]|$)/i,
-    strictLocalePattern: /^en[-_](us|gb|au|ca)$/i,
     htmlLang: 'en',
     dir: 'ltr',
   },
@@ -179,303 +157,294 @@ export function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-/**
- * Curated soft, warm, accent-free native female voice names per language.
- */
-const PREFERRED_FEMALE_VOICES: Record<LangCode, string[]> = {
-  DE: ['katja', 'amala', 'seraphina', 'elke', 'luisa', 'vicki', 'anna', 'petra', 'marlene', 'hedda', 'tanja', 'gisela', 'claudia', 'ingrid', 'maja', 'google deutsch'],
-  BHS: ['gabrijela', 'sophie', 'lana', 'vesna', 'jelena', 'ivana', 'milica', 'petra', 'ana', 'google hrvatski', 'google srpski'],
-  IT: ['elsa', 'isabella', 'federica', 'alice', 'fiamma', 'imelda', 'bianca', 'chiara', 'sofia', 'palmira', 'carla', 'google italiano'],
-  GR: ['athina', 'melina', 'eleni', 'sophia', 'nicole', 'nikoletta', 'google ελληνικά'],
-  TR: ['emel', 'yelda', 'filiz', 'seda', 'zeynep', 'google türkçe'],
-  RU: ['svetlana', 'dariya', 'milena', 'irina', 'katya', 'tatiana', 'tatyana', 'ekaterina', 'alyona', 'google русский'],
-  PL: ['zofia', 'agnieszka', 'zosia', 'paulina', 'maja', 'ewa', 'lena', 'google polski'],
-  RO: ['alina', 'ioana', 'carmen', 'simona', 'elena', 'google română'],
-  AR: ['zariyah', 'salma', 'fatima', 'hoda', 'laila', 'mariam', 'amina', 'rana', 'sana', 'zeina', 'amany', 'layla', 'google العربية'],
-  EN: ['ava', 'aria', 'jenny', 'emma', 'sonia', 'libby', 'samantha', 'victoria', 'serena', 'karen', 'clara', 'michelle', 'nora', 'zoe', 'allison', 'google us english', 'google uk english female'],
+export type DekiVoiceId = 'ivana' | 'mark';
+
+export const DEKI_VOICES = {
+  mark: {
+    id: 'mark' as const,
+    label: 'Mark',
+    geminiVoice: 'Charon' as const,
+    welcomeSrc: '/audio/mark-bosna.mp3',
+  },
+  ivana: {
+    id: 'ivana' as const,
+    label: 'Ivana',
+    geminiVoice: 'Aoede' as const,
+    welcomeSrc: '/audio/ivana.mp3',
+  },
 };
 
-const MALE_VOICE_TOKENS = [
-  'male',
-  'mann',
-  'homme',
-  'uomo',
-  'hombre',
-  'stefan',
-  'conrad',
-  'killian',
-  'markus',
-  'florian',
-  'kasper',
-  'christoph',
-  'bernd',
-  'klaus',
-  'hans',
-  'yannick',
-  'martin',
-  'srecko',
-  'srećko',
-  'nicholas',
-  'nikola',
-  'goran',
-  'diego',
-  'giuseppe',
-  'luca',
-  'benigno',
-  'calimero',
-  'lisandro',
-  'rinaldo',
-  'giorgio',
-  'nestoras',
-  'nikos',
-  'stefanos',
-  'ahmet',
-  'cem',
-  'tolga',
-  'dmitry',
-  'pavel',
-  'yuri',
-  'maxim',
-  'marek',
-  'adam',
-  'krzysztof',
-  'jacek',
-  'jan',
-  'emil',
-  'andrei',
-  'hamed',
-  'shakir',
-  'hamdan',
-  'bassel',
-  'fahed',
-  'naayf',
-  'tarik',
-  'majed',
-  'maged',
-  'guy',
-  'davis',
-  'ryan',
-  'daniel',
-  'alex',
-  'david',
-  'mark',
-  'thomas',
-  'george',
-  'liam',
-  'brian',
-  'andrew',
-  'christopher',
-  'eric',
-  'roger',
-  'steffan',
-  'tony',
-  'aaron',
-  'fred',
-  'albert',
-  'ralph',
-  'reed',
-  'rocko',
-  'eddy',
-  'uk english male',
-];
+const VOICE_STORAGE_KEY = 'mx_deki_voice_v1';
+const voiceListeners = new Set<(voice: DekiVoiceId) => void>();
 
-const HIGH_QUALITY_TOKENS = ['natural', 'neural', 'online', 'premium', 'enhanced', 'studio', 'wavenet', 'multilingual', 'google', 'siri'];
-
-export interface VoiceLike {
-  name: string;
-  lang: string;
-  localService?: boolean;
-  default?: boolean;
-}
-
-/**
- * Ranks available SpeechSynthesis voices to strictly prefer the softest,
- * warmest, accent-free native female voice for the target locale.
- * Returns null if no voice matches the target language family (never injects a wrong-language accent).
- */
-export function selectBestFemaleVoice<T extends VoiceLike>(
-  voices: readonly T[],
-  langCode: LangCode
-): T | null {
-  if (!voices.length) return null;
-  const meta = getLangMeta(langCode);
-  const preferredNames = PREFERRED_FEMALE_VOICES[langCode];
-
-  let best: T | null = null;
-  let bestScore = -Infinity;
-
-  for (const voice of voices) {
-    const vLang = voice.lang.trim().toLowerCase().replace(/_/g, '-');
-    const vName = voice.name.trim().toLowerCase();
-
-    const exactBcp = vLang === meta.bcp47.toLowerCase();
-    const strictLocale = meta.strictLocalePattern.test(vLang);
-    const matchesFamily = exactBcp || strictLocale || meta.voicePattern.test(vLang);
-
-    // Strictly reject wrong-language voices so Deki never speaks with a foreign accent
-    if (!matchesFamily) continue;
-
-    let score = 0;
-    if (exactBcp) score += 120;
-    else if (strictLocale) score += 95;
-    else score += 60;
-
-    // Prefer exact female name matches (higher priority earlier in list)
-    const femaleIdx = preferredNames.findIndex((tok) => vName.includes(tok));
-    if (femaleIdx !== -1) {
-      score += 220 - Math.min(femaleIdx * 6, 80);
-    }
-
-    if (/\b(female|frau|femme|donna|žena|женский|kobieta)\b/i.test(vName)) {
-      score += 140;
-    }
-
-    // Strongly penalize male voices
-    const isMale = MALE_VOICE_TOKENS.some((tok) => {
-      if (tok.includes(' ')) return vName.includes(tok);
-      const re = new RegExp(`(^|[^a-zčćšđž])${tok}([^a-zčćšđž]|$)`, 'i');
-      return re.test(vName);
-    });
-    if (isMale) {
-      score -= 350;
-    }
-
-    // Penalize robotic novelty voices
-    if (/(compact|espeak|festival|whisper|zarvox|trinoids|boing|bells|bad news|good news|bahh|bubbles|cellos|jester|organ|superstar)/i.test(vName)) {
-      score -= 260;
-    }
-
-    // Reward natural / neural / enhanced voices
-    for (const hq of HIGH_QUALITY_TOKENS) {
-      if (vName.includes(hq)) score += 42;
-    }
-
-    if (voice.localService === false && femaleIdx !== -1) {
-      score += 20;
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = voice;
-    }
-  }
-
-  return best;
-}
-
-let cachedVoices: SpeechSynthesisVoice[] = [];
-let voicesListenerAttached = false;
-
-function ensureVoicesLoaded(): SpeechSynthesisVoice[] {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+function readInitialVoice(): DekiVoiceId {
+  if (typeof window === 'undefined') return 'ivana';
   try {
-    const current = window.speechSynthesis.getVoices();
-    if (current.length > 0) cachedVoices = current;
-    if (!voicesListenerAttached && typeof window.speechSynthesis.addEventListener === 'function') {
-      voicesListenerAttached = true;
-      window.speechSynthesis.addEventListener('voiceschanged', () => {
-        const next = window.speechSynthesis.getVoices();
-        if (next.length > 0) cachedVoices = next;
-      });
-    }
+    const saved = window.localStorage.getItem(VOICE_STORAGE_KEY);
+    return saved === 'mark' ? 'mark' : 'ivana';
   } catch {
-    // Ignore speechSynthesis voice listing restrictions
+    return 'ivana';
   }
-  return cachedVoices;
 }
 
-if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-  ensureVoicesLoaded();
+let currentVoice: DekiVoiceId = readInitialVoice();
+
+export function getSelectedVoice(): DekiVoiceId {
+  return currentVoice;
 }
 
-let pendingSpeakTimer: number | null = null;
-
-export function stopSpeech(): void {
+export function setSelectedVoice(voice: DekiVoiceId): void {
+  const next: DekiVoiceId = voice === 'mark' ? 'mark' : 'ivana';
+  if (currentVoice === next) return;
+  currentVoice = next;
   if (typeof window !== 'undefined') {
-    if (pendingSpeakTimer !== null) {
-      window.clearTimeout(pendingSpeakTimer);
-      pendingSpeakTimer = null;
+    try {
+      window.localStorage.setItem(VOICE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage quota errors
     }
-    if ('speechSynthesis' in window) {
+  }
+  voiceListeners.forEach((fn) => fn(next));
+}
+
+export function subscribeVoiceChange(listener: (voice: DekiVoiceId) => void): () => void {
+  voiceListeners.add(listener);
+  return () => {
+    voiceListeners.delete(listener);
+  };
+}
+
+// Shared single-channel HTMLAudio playback & LRU cache for Gemini TTS WAV blobs
+const CLIENT_TTS_CACHE_MAX = 40;
+const ttsBlobCache = new Map<string, string>();
+
+let playbackSeq = 0;
+let activeAudio: HTMLAudioElement | null = null;
+let activeAbort: AbortController | null = null;
+let activeCancel: (() => void) | null = null;
+
+function rememberBlobUrl(key: string, url: string): void {
+  if (ttsBlobCache.has(key)) {
+    ttsBlobCache.delete(key);
+  } else if (ttsBlobCache.size >= CLIENT_TTS_CACHE_MAX) {
+    const oldest = ttsBlobCache.entries().next().value as [string, string] | undefined;
+    if (oldest) {
+      ttsBlobCache.delete(oldest[0]);
       try {
-        window.speechSynthesis.cancel();
+        URL.revokeObjectURL(oldest[1]);
       } catch {
-        // Ignore synthesis cancel errors
+        // Ignore revoke errors
       }
     }
   }
+  ttsBlobCache.set(key, url);
 }
 
-export const DEKI_VOICE_PITCH = 1.08;
-export const DEKI_VOICE_RATE = 0.94;
+export function stopSpeech(): void {
+  playbackSeq += 1;
+  if (activeAbort) {
+    activeAbort.abort();
+    activeAbort = null;
+  }
+  if (activeAudio) {
+    try {
+      activeAudio.pause();
+      activeAudio.onended = null;
+      activeAudio.onerror = null;
+      activeAudio.src = '';
+    } catch {
+      // Ignore audio teardown errors
+    }
+    activeAudio = null;
+  }
+  if (activeCancel) {
+    const cancel = activeCancel;
+    activeCancel = null;
+    cancel();
+  }
+}
 
+export type WelcomeGreetingResult = 'ended' | 'missing' | 'stopped';
+
+/**
+ * Plays the user-uploaded welcome MP3 greeting for the selected voice
+ * (/audio/ivana.mp3 or /audio/mark-bosna.mp3). Resolves with 'missing'
+ * if the MP3 file is absent or unreadable so callers never hang.
+ */
+export function playWelcomeGreeting(options?: {
+  voice?: DekiVoiceId;
+  onStart?: () => void;
+  onEnd?: (result: WelcomeGreetingResult) => void;
+  onMissing?: () => void;
+}): Promise<WelcomeGreetingResult> {
+  stopSpeech();
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') {
+    options?.onMissing?.();
+    options?.onEnd?.('missing');
+    return Promise.resolve('missing');
+  }
+
+  const voice = options?.voice ?? getSelectedVoice();
+  const src = DEKI_VOICES[voice].welcomeSrc;
+  const seq = ++playbackSeq;
+
+  return new Promise<WelcomeGreetingResult>((resolve) => {
+    let settled = false;
+    const finish = (result: WelcomeGreetingResult) => {
+      if (settled) return;
+      settled = true;
+      if (playbackSeq === seq) {
+        activeAudio = null;
+        activeCancel = null;
+      }
+      if (result === 'missing') options?.onMissing?.();
+      options?.onEnd?.(result);
+      resolve(result);
+    };
+
+    try {
+      const audio = new Audio(src);
+      audio.preload = 'auto';
+      activeAudio = audio;
+      activeCancel = () => finish('stopped');
+
+      audio.onended = () => finish('ended');
+      audio.onerror = () => finish('missing');
+
+      options?.onStart?.();
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          finish(playbackSeq === seq ? 'missing' : 'stopped');
+        });
+      }
+    } catch {
+      finish('missing');
+    }
+  });
+}
+
+/**
+ * Speaks dynamic text in any of the 10 supported languages using server-side
+ * Gemini AI audio voice output (Charon for Mark, Aoede for Ivana).
+ * Never uses browser speechSynthesis.
+ */
 export function speakInLang(
   text: string,
   langCode: LangCode,
   options?: {
-    rate?: number;
-    pitch?: number;
+    voice?: DekiVoiceId;
     onStart?: () => void;
     onEnd?: () => void;
+    onError?: (message: string) => void;
   }
 ): void {
   const trimmed = text.trim();
-  if (!trimmed || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  stopSpeech();
+  if (!trimmed || typeof window === 'undefined' || typeof Audio === 'undefined') {
     options?.onEnd?.();
     return;
   }
 
-  const meta = getLangMeta(langCode);
+  const voice = options?.voice ?? getSelectedVoice();
+  const seq = ++playbackSeq;
+  const cacheKey = `${voice}:${langCode}:${trimmed}`;
 
-  const dispatch = (voices: SpeechSynthesisVoice[]) => {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (playbackSeq === seq) {
+      activeAudio = null;
+      activeAbort = null;
+      activeCancel = null;
+    }
+    options?.onEnd?.();
+  };
+
+  activeCancel = finish;
+  options?.onStart?.();
+
+  const playUrl = (url: string) => {
+    if (playbackSeq !== seq) {
+      finish();
+      return;
+    }
     try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(trimmed);
-      utter.lang = meta.bcp47;
-      utter.rate = options?.rate ?? DEKI_VOICE_RATE;
-      utter.pitch = options?.pitch ?? DEKI_VOICE_PITCH;
-      utter.volume = 1.0;
-
-      const bestVoice = selectBestFemaleVoice(voices, langCode);
-      if (bestVoice) {
-        utter.voice = bestVoice;
-        utter.lang = bestVoice.lang;
+      const audio = new Audio(url);
+      activeAudio = audio;
+      audio.onended = () => finish();
+      audio.onerror = () => {
+        if (playbackSeq === seq) {
+          options?.onError?.('Could not play AI voice audio.');
+        }
+        finish();
+      };
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          if (playbackSeq === seq) {
+            options?.onError?.('Tap play to allow audio playback.');
+          }
+          finish();
+        });
       }
-
-      utter.onstart = () => options?.onStart?.();
-      utter.onend = () => options?.onEnd?.();
-      utter.onerror = () => options?.onEnd?.();
-      window.speechSynthesis.speak(utter);
     } catch {
-      options?.onEnd?.();
+      if (playbackSeq === seq) {
+        options?.onError?.('Could not start AI voice audio.');
+      }
+      finish();
     }
   };
 
-  stopSpeech();
-  const initialVoices = ensureVoicesLoaded();
-  if (initialVoices.length > 0) {
-    dispatch(initialVoices);
+  const cachedUrl = ttsBlobCache.get(cacheKey);
+  if (cachedUrl) {
+    ttsBlobCache.delete(cacheKey);
+    ttsBlobCache.set(cacheKey, cachedUrl);
+    playUrl(cachedUrl);
     return;
   }
 
-  // Wait briefly for browser async voice list so we pick the right native female voice
-  let settled = false;
-  const finish = () => {
-    if (settled) return;
-    settled = true;
-    if (pendingSpeakTimer !== null) {
-      window.clearTimeout(pendingSpeakTimer);
-      pendingSpeakTimer = null;
-    }
-    dispatch(ensureVoicesLoaded());
-  };
+  const controller = new AbortController();
+  activeAbort = controller;
 
-  try {
-    window.speechSynthesis.addEventListener?.('voiceschanged', finish, { once: true });
-  } catch {
-    // Fallback to timer below
-  }
-  pendingSpeakTimer = window.setTimeout(finish, 260);
+  void fetch('/api/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: trimmed.slice(0, 900), lang: langCode, voice }),
+    signal: controller.signal,
+  })
+    .then(async (resp) => {
+      if (playbackSeq !== seq) {
+        finish();
+        return;
+      }
+      if (!resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { error?: string };
+        options?.onError?.(data.error || 'Voice playback is temporarily unavailable.');
+        finish();
+        return;
+      }
+      const blob = await resp.blob();
+      if (playbackSeq !== seq) {
+        finish();
+        return;
+      }
+      if (!blob.size) {
+        options?.onError?.('Voice audio response was empty.');
+        finish();
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      rememberBlobUrl(cacheKey, url);
+      playUrl(url);
+    })
+    .catch((err: unknown) => {
+      if (playbackSeq === seq && !(err instanceof DOMException && err.name === 'AbortError')) {
+        options?.onError?.('Network error while loading AI voice.');
+      }
+      finish();
+    });
 }
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -595,7 +564,9 @@ export function parseMedicationVoice(raw: string): { time: string | null; name: 
   let minutes = 0;
   let cleaned = text;
 
-  const hhmm = text.match(/(?:^|\s)(?:u|um|at|alle|στις|saat|в|o|la|في|الساعة)?\s*([01]?\d|2[0-3])\s*[:.]\s*([0-5]\d)\s*(am|pm|uhr|sati|сати|ч|h|σ)?(?=\s|$|,)/i);
+  const hhmm = text.match(
+    /(?:^|\s)(?:u|um|at|alle|στις|saat|в|o|la|في|الساعة)?\s*([01]?\d|2[0-3])\s*[:.]\s*([0-5]\d)\s*(am|pm|uhr|sati|сати|ч|h|σ)?(?=\s|$|,)/i
+  );
   if (hhmm) {
     hours = Number(hhmm[1]);
     minutes = Number(hhmm[2]);
@@ -604,7 +575,9 @@ export function parseMedicationVoice(raw: string): { time: string | null; name: 
     if (meridiem === 'am' && hours === 12) hours = 0;
     cleaned = text.replace(hhmm[0], ' ');
   } else {
-    const hourOnly = text.match(/(?:^|\s)(?:u|um|at|alle|στις|saat|в|o|la|في|الساعة)?\s*([01]?\d|2[0-3])\s*(am|pm|uhr|sati|sata|sat|час(?:а|ов)?|ч|h|godz|ore|ora|و?صباحا|مساء)(?=\s|$|,)/i);
+    const hourOnly = text.match(
+      /(?:^|\s)(?:u|um|at|alle|στις|saat|в|o|la|في|الساعة)?\s*([01]?\d|2[0-3])\s*(am|pm|uhr|sati|sata|sat|час(?:а|ов)?|ч|h|godz|ore|ora|و?صباحا|مساء)(?=\s|$|,)/i
+    );
     if (hourOnly) {
       hours = Number(hourOnly[1]);
       const meridiem = (hourOnly[2] || '').toLowerCase();

@@ -1,22 +1,18 @@
 import { useState } from 'react';
 import type { VehicleTierId } from '../types/app';
 
-export const OFFICIAL_APP_ICON = '/assets/aistudio/MITROX_GO__2__b3a52df9.jpg';
+export const OFFICIAL_APP_ICON = '/assets/aistudio/Mitrox_GO_b3413705.jpg';
 
-export function MitroxEmblem({ className = 'w-8 h-8' }: { className?: string }) {
+export function MitroxEmblem({ className = 'w-9 h-9' }: { className?: string }) {
   return (
-    <span
-      className={`relative inline-flex items-center justify-center overflow-hidden rounded-[22%] bg-[#08121B] ring-1 ring-[#D4AF37]/60 shadow-sm shadow-black/60 shrink-0 ${className}`}
-    >
-      <img
-        src={OFFICIAL_APP_ICON}
-        alt="MITROX GO"
-        width={64}
-        height={64}
-        decoding="async"
-        className="w-full h-full object-cover scale-[1.13]"
-      />
-    </span>
+    <img
+      src={OFFICIAL_APP_ICON}
+      alt="MITROX GO"
+      width={64}
+      height={64}
+      decoding="async"
+      className={`object-contain mix-blend-lighten contrast-[1.05] scale-[1.08] select-none pointer-events-none shrink-0 ${className}`}
+    />
   );
 }
 

@@ -43,10 +43,12 @@ import type {
   RideStatus,
 } from '../types/app';
 import {
+  type DekiVoiceId,
   type SpeechRecognitionLike,
   getLangMeta,
   getSpeechRecognitionCtor,
   playArcadeClick,
+  playWelcomeGreeting,
   speakInLang,
   stopSpeech,
 } from '../utils/speech';
@@ -55,6 +57,7 @@ import { GroceryIcon } from './GroceryIcon';
 import { LanguageDropdown } from './LanguageDropdown';
 import { LiveInterpreter } from './LiveInterpreter';
 import { MedicationReminderCard } from './MedicationReminderCard';
+import { VoiceToggle, useDekiVoice } from './VoiceToggle';
 
 const QUICK_ADD_IDS = [
   'gr-mleko',
@@ -108,7 +111,9 @@ export function SeniorMode({
   onCancelRide,
   onFinishRide,
 }: SeniorModeProps) {
+  const [voice] = useDekiVoice();
   const [listening, setListening] = useState(false);
+  const [greetingPlaying, setGreetingPlaying] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [transcript, setTranscript] = useState('');
@@ -140,6 +145,7 @@ export function SeniorMode({
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const addrRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const greetedVoiceRef = useRef<DekiVoiceId | null>(null);
   const addressSectionRef = useRef<HTMLDivElement | null>(null);
   const arcadeBtnRef = useRef<HTMLButtonElement | null>(null);
   const receiptRef = useRef<HTMLDivElement | null>(null);
@@ -159,6 +165,7 @@ export function SeniorMode({
     stopSpeech();
     addrRecRef.current?.stop();
     setAddrListening(false);
+    setGreetingPlaying(false);
     setSpeakingTag(null);
   }, [appLang]);
 
@@ -177,13 +184,16 @@ export function SeniorMode({
 
   function stopVoice() {
     stopSpeech();
+    setGreetingPlaying(false);
     setSpeakingTag(null);
   }
 
   function speak(text: string, tag: 'receipt' | 'reply' | 'other' = 'other') {
     speakInLang(text, appLang, {
+      voice,
       onStart: () => setSpeakingTag(tag),
       onEnd: () => setSpeakingTag((curr) => (curr === tag ? null : curr)),
+      onError: (msg) => setMicError(msg),
     });
   }
 
@@ -271,6 +281,7 @@ export function SeniorMode({
         body: JSON.stringify({
           message: rawText,
           lang: appLang,
+          voice,
           cityName: deliveryAddress || city?.label || '',
           seniorFriendly: true,
           history: chatHistory.slice(-4),
@@ -387,17 +398,7 @@ export function SeniorMode({
     await askDekiCompanion(trimmed);
   }
 
-  function toggleArcadeButton() {
-    setMicError(null);
-    setEmptyWarning(false);
-    playArcadeClick(!listening);
-
-    if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
-      return;
-    }
-
+  function startListening() {
     stopVoice();
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
@@ -451,6 +452,40 @@ export function SeniorMode({
       setListening(false);
       setMicError(c.micUnsupported);
     }
+  }
+
+  function toggleArcadeButton() {
+    setMicError(null);
+    setEmptyWarning(false);
+    playArcadeClick(!listening);
+
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    if (greetingPlaying) {
+      startListening();
+      return;
+    }
+
+    if (greetedVoiceRef.current !== voice) {
+      greetedVoiceRef.current = voice;
+      void playWelcomeGreeting({
+        voice,
+        onStart: () => setGreetingPlaying(true),
+        onEnd: (res) => {
+          setGreetingPlaying(false);
+          if (res === 'ended' || res === 'missing') {
+            startListening();
+          }
+        },
+      });
+      return;
+    }
+
+    startListening();
   }
 
   function adjustLineQty(
@@ -1020,6 +1055,23 @@ export function SeniorMode({
 
       {/* Centerpiece Giant 3D Golden-Yellow Pinball / Arcade Push-Button */}
       <div className="rounded-3xl bg-[#0E0E13] border-2 border-[#D4AF37]/45 p-6 sm:p-9 flex flex-col items-center text-center space-y-6">
+        <VoiceToggle
+          size="md"
+          onChange={(next) => {
+            setMicError(null);
+            if (listening) {
+              recognitionRef.current?.stop();
+              setListening(false);
+            }
+            stopVoice();
+            greetedVoiceRef.current = next;
+            void playWelcomeGreeting({
+              voice: next,
+              onStart: () => setGreetingPlaying(true),
+              onEnd: () => setGreetingPlaying(false),
+            });
+          }}
+        />
         <div className="relative flex items-center justify-center py-2">
           <span
             aria-hidden="true"
@@ -1040,6 +1092,8 @@ export function SeniorMode({
                 <Loader2 className="relative z-10 w-16 h-16 sm:w-20 sm:h-20 animate-spin shrink-0" strokeWidth={2.5} />
               ) : listening ? (
                 <MicOff className="relative z-10 w-16 h-16 sm:w-20 sm:h-20 shrink-0" strokeWidth={2.5} />
+              ) : greetingPlaying ? (
+                <Volume2 className="relative z-10 w-16 h-16 sm:w-20 sm:h-20 animate-pulse shrink-0" strokeWidth={2.5} />
               ) : (
                 <Mic className="relative z-10 w-16 h-16 sm:w-20 sm:h-20 shrink-0" strokeWidth={2.5} />
               )}

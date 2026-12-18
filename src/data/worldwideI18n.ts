@@ -142,8 +142,8 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
       highlights: ['1-Tap Sprachbuchung', 'Live-GPS & Nastavi Noć'],
     },
     winExpress: {
-      eyebrow: 'Lieferando & Express-Markt',
-      title: 'LIEFERANDO & SUPERMARKET LIEFERUNG',
+      eyebrow: 'Restaurants & Express-Markt',
+      title: 'BRINGANDO & SUPERMARKT LIEFERUNG',
       subtitle: 'Warme Küche aus Restaurants sowie internationale & Balkan-Supermärkte und Apotheken weltweit bis an die Tür.',
       cta: 'Essen & Markt öffnen',
       highlights: ['Restaurants & Balkan-Markt', 'Live-Warenkorb & Apotheke'],
@@ -257,8 +257,8 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
       highlights: ['Glasovno kao WhatsApp', 'Live GPS & Nastavi Noć'],
     },
     winExpress: {
-      eyebrow: 'Lieferando & Supermarket',
-      title: 'LIEFERANDO & SUPERMARKET DOSTAVA',
+      eyebrow: 'Restorani & Express Market',
+      title: 'BRINGANDO & SUPERMARKT DOSTAVA',
       subtitle: 'Topla hrana iz restorana plus brza dostava iz domaćeg balkanskog, svetskog supermarketa i apoteke.',
       cta: 'Otvori hranu i market',
       highlights: ['Restorani & Balkan market', 'Korpa uživo & apoteka'],
@@ -373,7 +373,7 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
     },
     winExpress: {
       eyebrow: 'Ristoranti & Supermercato',
-      title: 'LIEFERANDO & CONSEGNA SUPERMERCATO',
+      title: 'BRINGANDO & SUPERMARKT CONSEGNA',
       subtitle: 'Piatti caldi dai ristoranti, supermercato internazionale e balcanico e farmacia ovunque nel mondo.',
       cta: 'Apri cibo e market',
       highlights: ['Ristoranti & market', 'Carrello live & farmacia'],
@@ -488,7 +488,7 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
     },
     winExpress: {
       eyebrow: 'Εστιατόρια & Σούπερ μάρκετ',
-      title: 'ΠΑΡΑΔΟΣΗ ΦΑΓΗΤΟΥ & ΣΟΥΠΕΡ ΜΑΡΚΕΤ',
+      title: 'BRINGANDO & SUPERMARKT ΠΑΡΑΔΟΣΗ',
       subtitle: 'Ζεστό φαγητό από εστιατόρια, διεθνές & βαλκανικό σούπερ μάρκετ και φαρμακείο παγκοσμίως.',
       cta: 'Άνοιγμα αγοράς',
       highlights: ['Εστιατόρια & μάρκετ', 'Ζωντανό καλάθι'],
@@ -603,7 +603,7 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
     },
     winExpress: {
       eyebrow: 'Restoran & Süpermarket',
-      title: 'LIEFERANDO & SÜPERMARKET TESLİMATI',
+      title: 'BRINGANDO & SUPERMARKT TESLİMATI',
       subtitle: 'Sıcak restoran yemekleri, uluslararası ve Balkan süpermarketi ile eczane ürünleri kapınızda.',
       cta: 'Yemek ve marketi aç',
       highlights: ['Restoran & Balkan market', 'Canlı sepet & eczane'],
@@ -718,7 +718,7 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
     },
     winExpress: {
       eyebrow: 'Рестораны и супермаркет',
-      title: 'ДОСТАВКА ЕДЫ И СУПЕРМАРКЕТ',
+      title: 'BRINGANDO & SUPERMARKT ДОСТАВКА',
       subtitle: 'Горячие блюда из ресторанов, международный и балканский супермаркет и аптека по всему миру.',
       cta: 'Открыть еду и маркет',
       highlights: ['Рестораны и маркет', 'Живая корзина'],
@@ -833,7 +833,7 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
     },
     winExpress: {
       eyebrow: 'Restauracje i supermarket',
-      title: 'LIEFERANDO & DOSTAWA Z SUPERMARKETU',
+      title: 'BRINGANDO & SUPERMARKT DOSTAWA',
       subtitle: 'Ciepłe jedzenie z restauracji oraz międzynarodowy i bałkański supermarket i apteka.',
       cta: 'Otwórz jedzenie i market',
       highlights: ['Restauracje i market', 'Koszyk na żywo'],
@@ -948,7 +948,7 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
     },
     winExpress: {
       eyebrow: 'Restaurante & Supermarket',
-      title: 'LIEFERANDO & LIVRARE SUPERMARKET',
+      title: 'BRINGANDO & SUPERMARKT LIVRARE',
       subtitle: 'Mâncare caldă de la restaurante, supermarket internațional și balcanic și farmacie oriunde în lume.',
       cta: 'Deschide mâncare și market',
       highlights: ['Restaurante & market', 'Coș live & farmacie'],
@@ -1063,7 +1063,7 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
     },
     winExpress: {
       eyebrow: 'مطاعم وسوبرماركت',
-      title: 'توصيل الطعام والسوبرماركت',
+      title: 'BRINGANDO & SUPERMARKT توصيل',
       subtitle: 'وجبات ساخنة من المطاعم وسوبرماركت عالمي وبلقاني وصيدلية في أي مكان بالعالم.',
       cta: 'افتح الطعام والسوق',
       highlights: ['مطاعم وسوبرماركت', 'سلة مباشرة وصيدلية'],
@@ -1178,7 +1178,7 @@ export const WORLDWIDE_TEXT: Record<LangCode, WorldwideStrings> = {
     },
     winExpress: {
       eyebrow: 'Food & Express Supermarket',
-      title: 'LIEFERANDO & SUPERMARKET DELIVERY',
+      title: 'BRINGANDO & SUPERMARKT DELIVERY',
       subtitle: 'Hot restaurant meals plus express international and Balkan supermarket and pharmacy delivery worldwide.',
       cta: 'Open food & market',
       highlights: ['Restaurants & Balkan market', 'Live basket & pharmacy'],

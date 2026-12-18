@@ -293,7 +293,7 @@ export function HomeHub({
           </div>
         </div>
 
-        {/* Window 2: LIEFERANDO & SUPERMARKET */}
+        {/* Window 2: BRINGANDO & SUPERMARKT */}
         <div
           role="button"
           tabIndex={0}

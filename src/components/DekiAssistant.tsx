@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Loader2, MessageSquare, Send, X } from 'lucide-react';
+import { ArrowRight, Check, Loader2, MessageSquare, Send, Volume2, VolumeX, X } from 'lucide-react';
 import type { TranslationStrings } from '../data/i18n';
 import { RESTAURANTS } from '../data/restaurants';
 import { extractCityName } from '../data/worldwide';
@@ -14,6 +14,8 @@ import type {
   PartnerRole,
   VehicleTierId,
 } from '../types/app';
+import { playWelcomeGreeting, speakInLang, stopSpeech } from '../utils/speech';
+import { VoiceToggle, useDekiVoice } from './VoiceToggle';
 
 interface DekiAssistantProps {
   city: CityConfig | null;
@@ -40,10 +42,13 @@ export function DekiAssistant({
   onExecuteAction,
   t,
 }: DekiAssistantProps) {
+  const [voice] = useDekiVoice();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<DekiMessage[]>([]);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -51,6 +56,43 @@ export function DekiAssistant({
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, open, loading]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeech();
+    };
+  }, []);
+
+  function closePanel() {
+    setOpen(false);
+    setSpeakingMsgId(null);
+    stopSpeech();
+  }
+
+  function togglePanel() {
+    if (open) {
+      closePanel();
+      return;
+    }
+    setVoiceNotice(null);
+    setOpen(true);
+    void playWelcomeGreeting({ voice });
+  }
+
+  function toggleSpeakMessage(id: string, text: string) {
+    setVoiceNotice(null);
+    if (speakingMsgId === id) {
+      stopSpeech();
+      setSpeakingMsgId(null);
+      return;
+    }
+    speakInLang(text, lang, {
+      voice,
+      onStart: () => setSpeakingMsgId(id),
+      onEnd: () => setSpeakingMsgId((curr) => (curr === id ? null : curr)),
+      onError: (msg) => setVoiceNotice(msg),
+    });
+  }
 
   const w = WORLDWIDE_TEXT[lang];
   const station =
@@ -91,6 +133,7 @@ export function DekiAssistant({
           message: text,
           history: nextHistory.slice(-6).map((m) => ({ sender: m.sender, text: m.text })),
           lang,
+          voice,
           cityName: savedAddress || city?.label || '',
           mode,
           pickup,
@@ -167,7 +210,7 @@ export function DekiAssistant({
     onExecuteAction(action);
     setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, executed: true } : m)));
     if (window.innerWidth < 640) {
-      setOpen(false);
+      closePanel();
     }
   }
 
@@ -180,32 +223,61 @@ export function DekiAssistant({
           className="fixed bottom-20 right-4 left-4 sm:left-auto sm:w-[385px] max-w-[calc(100vw-2rem)] max-h-[min(540px,calc(100vh-7rem))] z-50 rounded-2xl bg-[#0D0D11] border border-[#D4AF37]/35 shadow-2xl shadow-black/80 flex flex-col overflow-hidden"
         >
           {/* Header */}
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 bg-[#111116] border-b border-[#222028]">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-full gold-surface flex items-center justify-center shrink-0">
-                <span className="font-display text-lg font-bold text-[#070709] leading-none">D</span>
+          <div className="bg-[#111116] border-b border-[#222028] px-4 py-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full gold-surface flex items-center justify-center shrink-0">
+                  <span className="font-display text-lg font-bold text-[#070709] leading-none">D</span>
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-[#F5F2EB] truncate">{t.dekiTitle}</h3>
+                  <p className="text-[11px] text-[#A8A29E] truncate">
+                    {t.dekiSub} · {locLabel}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-[#F5F2EB] truncate">{t.dekiTitle}</h3>
-                <p className="text-[11px] text-[#A8A29E] truncate">
-                  {t.dekiSub} · {locLabel}
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={closePanel}
+                aria-label="Close Deki AI Asistent"
+                className="w-9 h-9 rounded-lg hover:bg-[#1B1B23] flex items-center justify-center text-[#A8A29E] hover:text-[#F5F2EB] shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Close Deki AI Asistent"
-              className="w-9 h-9 rounded-lg hover:bg-[#1B1B23] flex items-center justify-center text-[#A8A29E] hover:text-[#F5F2EB] shrink-0 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center justify-start">
+              <VoiceToggle
+                size="sm"
+                onChange={(next) => {
+                  setVoiceNotice(null);
+                  setSpeakingMsgId(null);
+                  void playWelcomeGreeting({ voice: next });
+                }}
+              />
+            </div>
           </div>
 
           {/* Messages */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-            <div className="rounded-xl bg-[#14141A] border border-[#24222A] px-3.5 py-2.5 text-[13px] text-[#E7E3DA] leading-relaxed">
-              {t.dekiGreeting}
+            <div className="rounded-xl bg-[#14141A] border border-[#24222A] px-3.5 py-2.5 text-[13px] text-[#E7E3DA] leading-relaxed flex items-start justify-between gap-2">
+              <p className="min-w-0">{t.dekiGreeting}</p>
+              <button
+                type="button"
+                onClick={() => toggleSpeakMessage('greeting', t.dekiGreeting)}
+                aria-label={speakingMsgId === 'greeting' ? 'Stop' : 'Listen'}
+                aria-pressed={speakingMsgId === 'greeting'}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  speakingMsgId === 'greeting'
+                    ? 'bg-[#D4AF37]/25 text-[#F7DC80]'
+                    : 'text-[#8A847E] hover:text-[#F5F2EB] hover:bg-[#1F1F28]'
+                }`}
+              >
+                {speakingMsgId === 'greeting' ? (
+                  <VolumeX className="w-3.5 h-3.5" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+              </button>
             </div>
 
             {messages.length === 0 && (
@@ -237,7 +309,28 @@ export function DekiAssistant({
                         : 'bg-[#14141A] border border-[#24222A] text-[#E7E3DA]'
                   }`}
                 >
-                  <p>{m.text}</p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0">{m.text}</p>
+                    {m.sender === 'assistant' && !m.error && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSpeakMessage(m.id, m.text)}
+                        aria-label={speakingMsgId === m.id ? 'Stop' : 'Listen'}
+                        aria-pressed={speakingMsgId === m.id}
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                          speakingMsgId === m.id
+                            ? 'bg-[#D4AF37]/25 text-[#F7DC80]'
+                            : 'text-[#8A847E] hover:text-[#F5F2EB] hover:bg-[#1F1F28]'
+                        }`}
+                      >
+                        {speakingMsgId === m.id ? (
+                          <VolumeX className="w-3.5 h-3.5" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                  </div>
                   {m.action && (
                     <button
                       type="button"
@@ -267,6 +360,12 @@ export function DekiAssistant({
               </div>
             )}
           </div>
+
+          {voiceNotice && (
+            <p className="text-[11px] text-amber-300 px-4 py-1.5 bg-amber-500/10 border-t border-amber-400/25 leading-snug">
+              {voiceNotice}
+            </p>
+          )}
 
           {/* Input */}
           <form
@@ -299,7 +398,7 @@ export function DekiAssistant({
       {/* Floating Trigger */}
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={togglePanel}
         aria-expanded={open}
         aria-label={t.dekiTitle}
         className="fixed bottom-4 right-4 z-50 inline-flex items-center gap-2.5 h-12 px-4 rounded-full bg-[#101014] hover:bg-[#17171D] border border-[#D4AF37]/60 shadow-xl shadow-black/75 transition-transform active:scale-[0.97] cursor-pointer max-w-[calc(100vw-2rem)]"

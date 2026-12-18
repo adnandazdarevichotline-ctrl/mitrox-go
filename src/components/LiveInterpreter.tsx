@@ -24,6 +24,7 @@ import {
   speakInLang,
   stopSpeech,
 } from '../utils/speech';
+import { VoiceToggle, useDekiVoice } from './VoiceToggle';
 
 interface InterpreterTurn {
   id: string;
@@ -48,6 +49,7 @@ export function LiveInterpreter({
   context,
   onClose,
 }: LiveInterpreterProps) {
+  const [voice] = useDekiVoice();
   const [partnerLang, setPartnerLang] = useState<LangCode>(() => (lang === 'DE' ? 'EN' : 'DE'));
   const [swapped, setSwapped] = useState(false);
   const [listeningSide, setListeningSide] = useState<'left' | 'right' | null>(null);
@@ -101,14 +103,17 @@ export function LiveInterpreter({
   }, []);
 
   function playTurn(turn: InterpreterTurn) {
+    setMicNotice(null);
     if (speakingId === turn.id) {
       stopSpeech();
       setSpeakingId(null);
       return;
     }
     speakInLang(turn.translated, turn.toLang, {
+      voice,
       onStart: () => setSpeakingId(turn.id),
       onEnd: () => setSpeakingId((curr) => (curr === turn.id ? null : curr)),
+      onError: (msg) => setMicNotice(msg),
     });
   }
 
@@ -164,8 +169,10 @@ export function LiveInterpreter({
       else setRightDraft('');
 
       speakInLang(turn.translated, turn.toLang, {
+        voice,
         onStart: () => setSpeakingId(turn.id),
         onEnd: () => setSpeakingId((curr) => (curr === turn.id ? null : curr)),
+        onError: (msg) => setMicNotice(msg),
       });
     } catch {
       setErrorState({
@@ -273,8 +280,8 @@ export function LiveInterpreter({
       }
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <p
             className={
               isSenior
@@ -304,7 +311,15 @@ export function LiveInterpreter({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <VoiceToggle
+            size="sm"
+            onChange={() => {
+              stopSpeech();
+              setSpeakingId(null);
+              setMicNotice(null);
+            }}
+          />
           {turns.length > 0 && (
             <button
               type="button"

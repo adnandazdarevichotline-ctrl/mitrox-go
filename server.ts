@@ -25,13 +25,66 @@ const ALLOWED_LANGS: Record<string, string> = {
   EN: 'English',
 };
 
+const LANG_BCP47: Record<string, string> = {
+  DE: 'de-DE',
+  BHS: 'hr-HR',
+  IT: 'it-IT',
+  GR: 'el-GR',
+  TR: 'tr-TR',
+  RU: 'ru-RU',
+  PL: 'pl-PL',
+  RO: 'ro-RO',
+  AR: 'ar-SA',
+  EN: 'en-US',
+};
+
+const TTS_VOICE_MAP = {
+  ivana: {
+    geminiVoice: 'Aoede',
+    style:
+      'Warm, gentle, clear, natural female voice speaking like a caring friend with soft pacing and authentic native pronunciation.',
+  },
+  mark: {
+    geminiVoice: 'Charon',
+    style:
+      'Warm, calm, clear, natural male voice speaking like a helpful friend with gentle pacing and authentic native pronunciation.',
+  },
+} as const;
+
+const TTS_CACHE_MAX = 60;
+const ttsServerCache = new Map<string, { buf: Buffer; mime: string }>();
+
+let sharedAiClient: GoogleGenAI | null = null;
+let sharedAiKey = '';
+let sharedAudioAiClient: GoogleGenAI | null = null;
+let sharedAudioAiKey = '';
+
 function getAiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { timeout: 15000, headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  if (!sharedAiClient || sharedAiKey !== apiKey) {
+    sharedAiKey = apiKey;
+    sharedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { timeout: 15000, headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return sharedAiClient;
+}
+
+// Audio transcription and TTS require v1beta (SDK 3.0+ defaults to v1).
+function getAudioAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!sharedAudioAiClient || sharedAudioAiKey !== apiKey) {
+    sharedAudioAiKey = apiKey;
+    sharedAudioAiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { timeout: 20000, headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return sharedAudioAiClient;
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
@@ -43,9 +96,11 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
     };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+    const retryMatch = raw.match(/retry in\s+(\d+)\s*s/i);
+    const waitHint = retryMatch ? ` Please try again in ${retryMatch[1]}s.` : ' Please try again shortly.';
     return {
       status: 429,
-      message: 'AI service quota is currently reached. Please try again shortly.',
+      message: `AI service quota is currently reached.${waitHint}`,
     };
   }
   if (raw.includes('TimeoutError') || raw.includes('timed out') || raw.includes('ABORT_ERR')) {
@@ -214,11 +269,14 @@ async function createApp() {
     const langName = ALLOWED_LANGS[lang];
 
     const seniorFriendly = body.seniorFriendly === true;
+    const voicePersona = body.voice === 'mark' ? 'mark' : 'ivana';
+    const personaLabel = voicePersona === 'mark' ? 'Mark (warm male voice)' : 'Ivana (warm female voice)';
+    const genderWord = voicePersona === 'mark' ? 'male' : 'female';
 
     const systemInstruction = seniorFriendly
       ? [
-          'You are Deki, a warm, gentle, caring, respectful female voice companion and personal helper for older adults using MITROX GO worldwide.',
-          `Always reply strictly in ${langName} (matching the selected interface language).`,
+          `You are Deki, speaking as ${personaLabel} — a warm, gentle, caring, respectful ${genderWord} voice companion and personal helper for older adults using MITROX GO worldwide.`,
+          `Always reply strictly in ${langName} (matching the selected interface language) using natural ${genderWord} first-person grammar where the language distinguishes gender.`,
           'Speak like a kind, attentive friend having a warm everyday conversation ("normalni razgovori"). Use short, clear, comforting sentences (1–3 sentences max) that sound soft and natural when read aloud. Never use technical jargon.',
           cityName
             ? `User saved location: "${cityName}".`
@@ -229,7 +287,7 @@ async function createApp() {
           'Provide empty strings for unused fields.',
         ].join('\n')
       : [
-          'You are Deki, the warm, crisp, refined female AI concierge for MITROX GO — a luxury ride-hailing (MITROX RIDE) and express food & grocery delivery (MITROX EXPRESS) super-app operating worldwide.',
+          `You are Deki, speaking as ${personaLabel} — the warm, crisp, refined ${genderWord} AI concierge for MITROX GO — a luxury ride-hailing (MITROX RIDE) and express food & grocery delivery (MITROX EXPRESS) super-app operating worldwide.`,
           `Reply in the same language the user writes in (defaulting to ${langName} if ambiguous). Keep replies concise (1–3 crisp sentences, helpful, natural, zero robotic boilerplate).`,
           `Current user context: Location="${cityName || 'Not set yet'}", ActiveMode="${mode}", CurrentPickup="${pickup}", CurrentDropoff="${dropoff}".`,
           landmarks.length > 0 ? `Known nearby landmarks: ${landmarks.join(', ')}.` : 'Do not assume any default city or country if Location is not set.',
@@ -313,6 +371,83 @@ async function createApp() {
     }
   });
 
+  app.post('/api/tts', async (req: Request, res: Response) => {
+    const audioAi = getAudioAiClient();
+    if (!audioAi) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to enable AI voice output.',
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const text = typeof body.text === 'string' ? body.text.trim() : '';
+    const lang = typeof body.lang === 'string' && body.lang in LANG_BCP47 ? body.lang : 'EN';
+    const voiceId: keyof typeof TTS_VOICE_MAP = body.voice === 'mark' ? 'mark' : 'ivana';
+
+    if (!text || text.length > 900) {
+      res.status(400).json({ error: 'Speech text must be between 1 and 900 characters.' });
+      return;
+    }
+
+    const bcp47 = LANG_BCP47[lang];
+    const voiceCfg = TTS_VOICE_MAP[voiceId];
+    const cacheKey = `${voiceCfg.geminiVoice}:${bcp47}:${text}`;
+
+    const cached = ttsServerCache.get(cacheKey);
+    if (cached) {
+      ttsServerCache.delete(cacheKey);
+      ttsServerCache.set(cacheKey, cached);
+      res.setHeader('Content-Type', cached.mime);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(cached.buf);
+      return;
+    }
+
+    try {
+      const interaction = await audioAi.interactions.create(
+        {
+          model: 'gemini-3.8-flash-lite-tts',
+          input: [
+            {
+              type: 'text',
+              text,
+              annotations: [{ type: 'speech_metadata', style: voiceCfg.style }],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ language: bcp47, voice: voiceCfg.geminiVoice }],
+          },
+          store: false,
+        },
+        { maxRetries: 0, timeout: 20000 }
+      );
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        res.status(502).json({ error: 'Voice audio response was empty. Please try again.' });
+        return;
+      }
+
+      const mime = audio.mime_type || 'audio/wav';
+      const buf = Buffer.from(audio.data, 'base64');
+
+      if (ttsServerCache.size >= TTS_CACHE_MAX) {
+        const oldestKey = ttsServerCache.keys().next().value;
+        if (oldestKey !== undefined) ttsServerCache.delete(oldestKey);
+      }
+      ttsServerCache.set(cacheKey, { buf, mime });
+
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(buf);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
   app.get('/api/geocode', async (req: Request, res: Response) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 160) : '';
     if (q.length < 3) {
@@ -388,7 +523,18 @@ async function createApp() {
   });
 
   const distDir = path.resolve(__dirname, 'dist');
+  const publicAudioDir = path.resolve(__dirname, 'public', 'audio');
+  const distAudioDir = path.resolve(distDir, 'audio');
   const useStatic = IS_PROD && fs.existsSync(path.join(distDir, 'index.html'));
+
+  // Serve uploaded welcome MP3 greetings with a clean 404 (never SPA HTML fallback) when absent
+  if (useStatic) {
+    app.use('/audio', express.static(distAudioDir));
+  }
+  app.use('/audio', express.static(publicAudioDir));
+  app.use('/audio', (_req: Request, res: Response) => {
+    res.status(404).end();
+  });
 
   if (useStatic) {
     app.use(express.static(distDir));

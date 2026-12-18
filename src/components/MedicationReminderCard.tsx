@@ -116,9 +116,11 @@ export function MedicationReminderCard({ lang }: MedicationReminderCardProps) {
       const speech = w.medSpeechTemplate
         .replace('{time}', reminder.time)
         .replace('{name}', label);
+      setMicError(null);
       speakInLang(speech, lang, {
         onStart: () => setSpeaking(true),
         onEnd: () => setSpeaking(false),
+        onError: (msg) => setMicError(msg),
       });
     },
     [getDisplayName, lang, w.medSpeechTemplate]
@@ -186,7 +188,10 @@ export function MedicationReminderCard({ lang }: MedicationReminderCardProps) {
       prev.map((r) => (r.id === id ? { ...r, takenDate: today, takenAt: now } : r))
     );
     setActiveAlert((curr) => (curr?.id === id ? null : curr));
-    speakInLang(w.medConfirmedSpeech, lang);
+    setMicError(null);
+    speakInLang(w.medConfirmedSpeech, lang, {
+      onError: (msg) => setMicError(msg),
+    });
   }
 
   function handleUndoTaken(id: string) {

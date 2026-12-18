@@ -155,7 +155,7 @@ export function Header({
             className="inline-flex items-center gap-2 shrink-0 cursor-pointer"
             aria-label={w.backToHome}
           >
-            <MitroxEmblem className="w-8 h-8 shrink-0" />
+            <MitroxEmblem className="w-10 h-10 sm:w-11 sm:h-11" />
             <span className="font-display text-xl sm:text-2xl font-bold tracking-[0.05em] text-white whitespace-nowrap">
               MITROX <span className="text-[#F2CF5E]">GO</span>
             </span>
@@ -190,7 +190,7 @@ export function Header({
       className="sticky top-0 z-40 w-full max-w-[100vw] bg-[#070709]/88 backdrop-blur-xl border-b border-white/10"
     >
       <div className="max-w-[1280px] mx-auto px-2.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3 min-w-0">
-        {/* Left: MITROX PORTAL link + small square official app icon + MITROX GO */}
+        {/* Left: MITROX PORTAL link + official golden shield emblem + MITROX GO */}
         <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
           <a
             href="https://mitrox-portal.vercel.app"
@@ -209,9 +209,9 @@ export function Header({
           <button
             type="button"
             onClick={onGoHome}
-            className="inline-flex items-center gap-2 min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 sm:gap-2 min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <MitroxEmblem className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+            <MitroxEmblem className="w-9 h-9 sm:w-11 sm:h-11" />
             <span className="font-display text-[15px] sm:text-[21px] font-semibold tracking-[0.04em] sm:tracking-[0.06em] leading-none text-[#F5F2EB]">
               MITROX <span className="gold-gradient-text">GO</span>
             </span>
@@ -245,7 +245,7 @@ export function Header({
               ) : (
                 <Globe className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
               )}
-              <span className="sm:hidden truncate max-w-[66px]">
+              <span className="sm:hidden truncate max-w-[58px]">
                 {shortLocationLabel || w.selectLocation}
               </span>
               <span className="hidden sm:inline truncate max-w-[144px]">
